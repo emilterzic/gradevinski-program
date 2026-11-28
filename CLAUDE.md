@@ -138,3 +138,6 @@
   `V.view('pit')`. Program računa količine, ne dokazuje stabilnost iskopa (pokos/razupiranje: projekt i zaštita na radu).
   Test: `node tests/iskop.test.mjs` (pokrenuti prije objave uz ostale).
 - Spremanje (v0.28): `flushSave()` sprema odmah kad se kartica sakrije ili zatvori (izmjena tik prije osvježavanja se ne gubi).
+- Boje i tamna tema (v0.29): novi stilovi smiju koristiti samo varijable teme (`--bg`, `--panel`, `--ink`, `--muted`, `--line`,
+  `--accent`, `--on-accent` za tekst na plavoj). Nikad čvrsta svijetla pozadina uz naslijeđenu boju teksta (u tamnoj temi tekst
+  postane nevidljiv). Prije objave novog dijela sučelja pregledati ga i u tamnoj temi (`color_scheme='dark'`, kontrast ≥ 3).
