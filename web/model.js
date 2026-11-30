@@ -1,4 +1,5 @@
 // Model objekta i izvedba: čisti podaci i geometrija (bez three.js), da ih koriste i 3D prikaz i troškovnik.
+import { t as tx, T as TX, LOCALE } from './i18n.js'; // opisi stavki su podaci: prevode se pri nastanku (tx, TX)
 // Tlocrt: x udesno, z prema dolje (kao na nacrtu); y = visina. Sve u metrima.
 // Cijene u katalogu su OKVIRNE tržišne cijene (EUR bez PDV-a, Hrvatska 2026.) i uvijek čekaju potvrdu korisnika.
 // Provjera statike je INFORMATIVNA (pravila za omeđeno ziđe); konstrukciju dokazuje ovlašteni inženjer.
@@ -485,7 +486,7 @@ export function openingsIn(m, G) {
 
 /* ---------- količine iz modela ---------- */
 const r2 = (n) => Math.round(n * 100) / 100;
-const nf = new Intl.NumberFormat('hr-HR', { maximumFractionDigits: 2 });
+const nf = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 2 });
 const f2 = (n) => nf.format(r2(n));
 function volQ(m) {
   const E = edges(m), G = roofGeom(m), per = E.reduce((s, e) => s + e.L, 0), A = Math.abs(polyArea(m.fp)), b = bbox(m);
@@ -630,19 +631,19 @@ export function applyBuild(m, b) {
 export function buildItems(m, b, isk) {
   b = normBuild(b);
   const mm = applyBuild({ ...m }, b), Q = quantities(mm), S = serklazi(mm), out = [];
-  const add = (slot, key, group, phase, desc, unit, qty, price, basis, opt) => out.push({ slot, key, group, phase, desc, unit, qty: r2(qty), price, basis, opt });
+  const add = (slot, key, group, phase, desc, unit, qty, price, basis, opt) => out.push({ slot, key, group, phase, desc: tx(desc), unit: tx(unit), qty: r2(qty), price, basis: tx(basis), opt });
   // iskop
   const tlo = optOf('tlo', b.tlo), F = foundationQ(mm, b.temelji, Q), oi = b.tlo;
   const pit = pitGeom(mm, isk);
   if (pit) {
-    add('iskop', 'iskop', 'g02', 'iskop', `${tlo.d}, široki iskop građevinske jame dubine ${f2(pit.d)} m`, 'm³', pit.V, tlo.p, `Dno jame: tlocrt ${f2(pit.A0)} m²${pit.rp ? ` + radni prostor ${f2(pit.rp)} m uz opseg` : ''} = ${f2(pit.Ab)} m²; ${pokosTxt(pit.n)}${pit.n ? `, vrh jame ${f2(pit.At)} m²` : ''}; dubina ${f2(pit.d)} m. Obujam u sraslom stanju.`, oi);
+    add('iskop', 'iskop', 'g02', 'iskop', TX`${tlo.d}, široki iskop građevinske jame dubine ${f2(pit.d)} m`, 'm³', pit.V, tlo.p, TX`Dno jame: tlocrt ${f2(pit.A0)} m²${pit.rp ? TX` + radni prostor ${f2(pit.rp)} m uz opseg` : ''} = ${f2(pit.Ab)} m²; ${pokosTxt(pit.n)}${pit.n ? TX`, vrh jame ${f2(pit.At)} m²` : ''}; dubina ${f2(pit.d)} m. Obujam u sraslom stanju.`, oi);
     const kr = pit.rast || tlo.rast;
     add('iskop', 'odvoz', 'g02', 'iskop', 'Odvoz viška materijala na deponiju', 'm³', pit.Vodvoz * kr, PRICE.odvoz, pit.zat && pit.Vzat > 0.005 ? `Iskop ${f2(pit.V)} m³ − ${f2(pit.Vzat)} m³ koji ostaje za zatrpavanje = ${f2(pit.Vodvoz)} m³ × ${f2(kr)} (rastresitost).` : `Iskop ${f2(pit.V)} m³ × ${f2(kr)} (rastresitost).`, oi);
     if (pit.sl > 0) add('iskop', 'nasip', 'g02', 'iskop', `Nasip i nabijanje šljunka na dnu iskopa d=${Math.round(pit.sl * 100)} cm`, 'm³', pit.Vsl, PRICE.sljunak, `Dno jame ${f2(pit.Ab)} m² × ${f2(pit.sl)} m, u zbijenom stanju.`, oi);
-    if (pit.zat && pit.Vzat > 0.005) add('iskop', 'zatrpavanje', 'g02', 'iskop', 'Zatrpavanje oko objekta materijalom iz iskopa uz nabijanje u slojevima', 'm³', pit.Vzat, null, `Jama ${f2(pit.V)} m³ − objekt ispod terena (tlocrt ${f2(pit.A0)} m² × ${f2(pit.d)} m)${pit.sl > 0 ? ' − šljunak izvan tlocrta' : ''}. Točan obujam ovisi o podrumu i temeljima: provjeri.`, oi);
+    if (pit.zat && pit.Vzat > 0.005) add('iskop', 'zatrpavanje', 'g02', 'iskop', 'Zatrpavanje oko objekta materijalom iz iskopa uz nabijanje u slojevima', 'm³', pit.Vzat, null, TX`Jama ${f2(pit.V)} m³ − objekt ispod terena (tlocrt ${f2(pit.A0)} m² × ${f2(pit.d)} m)${pit.sl > 0 ? ' − šljunak izvan tlocrta' : ''}. Točan obujam ovisi o podrumu i temeljima: provjeri.`, oi);
     if (pit.dren) add('iskop', 'drenaza', 'g02', 'iskop', 'Drenaža oko temelja: drenažna cijev DN 100, geotekstil, šljunak', 'm', pit.per0, null, `Opseg objekta ${f2(pit.per0)} m.`, oi);
   } else {
-    add('iskop', 'iskop', 'g02', 'iskop', `${tlo.d} za ${F.za}`, 'm³', F.iskop, tlo.p, F.iskopB, oi);
+    add('iskop', 'iskop', 'g02', 'iskop', TX`${tlo.d} za ${F.za}`, 'm³', F.iskop, tlo.p, F.iskopB, oi);
     add('iskop', 'odvoz', 'g02', 'iskop', 'Odvoz viška materijala na deponiju', 'm³', F.iskop * tlo.rast, PRICE.odvoz, `Iskop ${f2(F.iskop)} m³ × ${f2(tlo.rast)} (rastresitost).`, oi);
   }
   // temelji

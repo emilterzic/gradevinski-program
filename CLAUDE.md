@@ -141,3 +141,13 @@
 - Boje i tamna tema (v0.29): novi stilovi smiju koristiti samo varijable teme (`--bg`, `--panel`, `--ink`, `--muted`, `--line`,
   `--accent`, `--on-accent` za tekst na plavoj). Nikad čvrsta svijetla pozadina uz naslijeđenu boju teksta (u tamnoj temi tekst
   postane nevidljiv). Prije objave novog dijela sučelja pregledati ga i u tamnoj temi (`color_scheme='dark'`, kontrast ≥ 3).
+- Jezici (v0.30): jedan program, izbor jezika gore desno (`#langSel`, `gp.lang`, ili adresa `?lang=en`). Hrvatski je izvorni jezik
+  koda; drugi jezik = rječnik `web/lang/<jezik>.js` (`D`: ključ je hrvatski tekst, brojevi su zamjenska mjesta; `P`: uzorci za
+  rečenice s umetnutim riječima) + zapis u `LANGS`/`LOCALES` u `web/i18n.js`. NE pisati `t()` po sučelju: `watchDom()` prevodi sve
+  što se pojavi na ekranu. Na izvoru se prevodi samo ono što se sprema ili izvozi: opisi stavki (`add()` u `buildItems`, `TX\`…\``
+  za sastavljene opise), primjer projekta, `krovAdd`, ugovor i Word (`trHtml`), CSV, natpisi u 3D-u. Brojevi i datumi idu kroz
+  `LOCALE`; `parseNum` i `parseDubina` razumiju oba zapisa. `P.lang` = jezik na kojem su upisani tekstovi programa u projektu;
+  `relang()` ih pri otvaranju prebaci na jezik sučelja (natrag na hrvatski preko `reverseOf`), a tekst korisnika ne dira.
+  Upute AI-ju ostaju na hrvatskom; asistent odgovara jezikom sučelja. Novi tekst sučelja: dodati prijevod u `web/lang/en.js`
+  (popis neprevedenog: `python3 tools/i18n/extract.py web/app.js web/index.html web/model.js`). Test: `node tests/i18n.test.mjs`.
+  Engleski zasad znači samo jezik: jedinice su metričke, cijene u eurima, ugovor po hrvatskom pravu, AI čita metričke nacrte.

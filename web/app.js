@@ -1,7 +1,8 @@
-// BIS program – v0.29
+// BIS program – v0.30
 // Nacrt (PDF + mjerenje) → stavke (AI prijedlog / ručno / izmjereno / potvrđeno) → troškovnik → ugovor, uz AI asistenta.
 import * as pdfjsLib from './lib/pdf.min.js';
 import * as MD from './model.js'; // model objekta, opcije izvedbe s okvirnim cijenama, količine, informativna statika
+import { LANG, LANGS, LOCALE, setLang, t as tx, T as TX, trHtml, reverseOf, watchDom, miss as i18nMiss } from './i18n.js'; // jezik sučelja (hrvatski je izvorni)
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./lib/pdf.worker.min.js', import.meta.url).href;
 
 let DEMO_PDF_URL = '/_blob/bae2a8cc1f83b4982451d63eb012771a'; // na web inačici: /demo/nacrti.pdf (ako je datoteka postavljena)
@@ -36,7 +37,7 @@ const GROUPS = [
   { id: 'g14', n: 'Ostali radovi', ph: 'zavrsni' },
 ];
 const ROMAN = ['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII','XIII','XIV','XV','XVI'];
-const UNITS = ['m', 'm²', 'm³', 'kom', 'kg', 't', 'kompl', 'paušal', 'h'];
+const UNITS = ['m', 'm²', 'm³', 'kom', 'kg', 't', 'kompl', 'paušal', 'h'].map((u) => tx(u)); // jedinice su podaci stavke: u drugom jeziku se upisuju prevedene
 const STATUS = {
   ai: { n: 'AI prijedlog', c: 'ai' },
   ok: { n: 'Potvrđeno', c: 'ok' },
@@ -65,18 +66,19 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const nf2 = new Intl.NumberFormat('hr-HR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const nfq = new Intl.NumberFormat('hr-HR', { maximumFractionDigits: 2 });
+const nf2 = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const nfq = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 2 });
 const eur = (n) => nf2.format(n || 0) + ' €';
 const fq = (n) => (n === null || n === undefined || n === '' || isNaN(n)) ? '' : nfq.format(n);
 const fp = (n) => (n === null || n === undefined || n === '' || isNaN(n)) ? '' : nf2.format(n);
 // Dubina iz upisa ili govora, u metrima: „1,73”, „1.73 m”, „173 cm”, „173”, „metar i pol”, „dva metra”, „metar i 73”,
 // „dva osamdeset”, „jedan zarez sedam”. Vraća null ako se dubina ne da razumjeti (tada se ništa ne mijenja).
-const BROJ = { nula: 0, jedan: 1, jedna: 1, jedno: 1, dva: 2, dvije: 2, dvi: 2, tri: 3, četiri: 4, cetiri: 4, pet: 5, šest: 6, sest: 6, sedam: 7, osam: 8, devet: 9, deset: 10, jedanaest: 11, dvanaest: 12, trinaest: 13, četrnaest: 14, cetrnaest: 14, petnaest: 15, šesnaest: 16, sesnaest: 16, sedamnaest: 17, osamnaest: 18, devetnaest: 19, dvadeset: 20, trideset: 30, četrdeset: 40, cetrdeset: 40, pedeset: 50, šezdeset: 60, sezdeset: 60, sedamdeset: 70, osamdeset: 80, devedeset: 90 };
+const BROJ = { nula: 0, jedan: 1, jedna: 1, jedno: 1, dva: 2, dvije: 2, dvi: 2, tri: 3, četiri: 4, cetiri: 4, pet: 5, šest: 6, sest: 6, sedam: 7, osam: 8, devet: 9, deset: 10, jedanaest: 11, dvanaest: 12, trinaest: 13, četrnaest: 14, cetrnaest: 14, petnaest: 15, šesnaest: 16, sesnaest: 16, sedamnaest: 17, osamnaest: 18, devetnaest: 19, dvadeset: 20, trideset: 30, četrdeset: 40, cetrdeset: 40, pedeset: 50, šezdeset: 60, sezdeset: 60, sedamdeset: 70, osamdeset: 80, devedeset: 90,
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }; // i engleski brojevi (govor na engleskom sučelju)
 function parseDubina(txt) {
   const raw = String(txt ?? '').toLowerCase().replace(/(\d)\s*(cm|m)\b/g, '$1 $2').replace(/[^0-9a-zčćđšž.,\s]/g, ' ').replace(/([a-zčćđšž])[.,]+(\s|$)/g, '$1$2').split(/\s+/).filter(Boolean);
-  if (!raw.length || raw.some((w) => /^(ili|do|između|izmedu)$/.test(w))) return null; // raspon („metar ili dva”) nije dubina
-  const isM = (w) => /^(m|metar|metra|metara|metri)$/.test(w), isCm = (w) => /^(cm|centimetar|centimetra|centimetara|centimetri|centi)$/.test(w), isZ = (w) => /^(zarez|točka|tocka|cijelih|cijela|cijelo|koma)$/.test(w);
+  if (!raw.length || raw.some((w) => /^(ili|do|između|izmedu|or|to|between|feet|foot|ft|inch|inches|yards?)$/.test(w))) return null; // raspon („metar ili dva”) nije dubina
+  const isM = (w) => /^(m|metar|metra|metara|metri|meters?|metres?)$/.test(w), isCm = (w) => /^(cm|centimetar|centimetra|centimetara|centimetri|centi|centimeters?|centimetres?)$/.test(w), isZ = (w) => /^(zarez|točka|tocka|cijelih|cijela|cijelo|koma|point|dot)$/.test(w);
   // riječi u brojke („sedamdeset tri” i „sedamdeset i tri” → 73), ostalo osim jedinica i veznika se odbacuje
   const t = [];
   for (let i = 0; i < raw.length; i++) {
@@ -84,13 +86,13 @@ function parseDubina(txt) {
     if (v !== undefined) { let n = v; if (v >= 20) { let j = i + 1; if (raw[j] === 'i' && BROJ[raw[j + 1]] > 0 && BROJ[raw[j + 1]] < 10) j++; const u = BROJ[raw[j]]; if (u > 0 && u < 10) { n += u; i = j; } } t.push(String(n)); }
     else if (/^\d+([.,]\d+)?$/.test(w)) t.push(w.replace('.', ','));
     else if (isM(w)) t.push('M'); else if (isCm(w)) t.push('C'); else if (isZ(w)) t.push('Z');
-    else if (w === 'i') t.push('i'); else if (/^(pol|pola)$/.test(w) || (w === 'po' && t[t.length - 1] === 'i')) t.push('P');
+    else if (w === 'i' || w === 'and') t.push('i'); else if (/^(pol|pola|half)$/.test(w) || (w === 'po' && t[t.length - 1] === 'i')) t.push('P');
   }
   while (t[0] === 'i') t.shift();
-  const s = t.join(' ').replace(/(\d+) Z (\d+)/, '$1,$2'), num = (x) => parseFloat(x.replace(',', '.'));
+  const s = t.join(' ').replace(/(\d+) Z ((?:\d )*\d+)/, (_, a, b) => a + ',' + b.replace(/ /g, '')), num = (x) => parseFloat(x.replace(',', '.')); // „one point seven three” → 1,73
   let m;
   if (s === 'P M' || s === 'P') return 0.5;                                                              // pola metra
-  if ((m = s.match(/^(?:(\d+(?:,\d+)?) )?(M )?i P$/)) && (m[1] || m[2])) return (m[1] ? num(m[1]) : 1) + 0.5; // metar i pol, 2 i pol
+  if ((m = s.match(/^(?:(\d+(?:,\d+)?) )?(M )?i P( M)?$/)) && (m[1] || m[2] || m[3])) return (m[1] ? num(m[1]) : 1) + 0.5; // metar i pol, 2 i pol, one and a half meters
   if ((m = s.match(/^(\d+(?:,\d+)?) C$/))) return num(m[1]) / 100;                                       // 173 cm
   if ((m = s.match(/^(?:(\d+) )?M (?:i )?(\d{1,2})(?: C)?$/))) return (m[1] ? +m[1] : 1) + +m[2] / 100;   // metar i 73, 2 m 30 cm
   if ((m = s.match(/^(\d+(?:,\d+)?)( M)?$/))) { const v = num(m[1]); return v > 15 && !m[2] && !m[1].includes(',') ? v / 100 : v; } // 1,73 · 2 m · 173
@@ -103,7 +105,7 @@ function parseNum(v) {
   let s = String(v ?? '').trim().replace(/\s|€/g, '');
   if (!s) return null;
   if (s.includes(',') && s.includes('.')) s = s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
-  else if (s.includes(',')) s = s.replace(',', '.');
+  else if (s.includes(',')) s = LANG !== 'hr' && /^-?\d{1,3}(,\d{3})+$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.'); // „1,234” na engleskom je tisuću dvjesto trideset četiri
   else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
   const n = Number(s);
   return isNaN(n) ? null : n;
@@ -145,7 +147,7 @@ function demoItems() {
   const ph = PHASES.map((x) => x.id), gi = GROUPS.map((x) => x.id);
   const all = hand.concat(gen).map((it, i) => [it, i]).sort((x, y) => gi.indexOf(x[0].group) - gi.indexOf(y[0].group) || ph.indexOf(x[0].phase) - ph.indexOf(y[0].phase) || x[1] - y[1]).map((x) => x[0]);
   syncArmatura(all);
-  return all;
+  return LANG === 'hr' ? all : all.map((it) => ({ ...it, desc: tx(it.desc), unit: tx(it.unit), basis: tx(it.basis) }));
 }
 // armatura prati količinu betona (procjena 100 kg/m³ dok nema statičkog proračuna), osim ako ju je korisnik upisao sam
 function syncArmatura(items) {
@@ -157,12 +159,12 @@ function syncArmatura(items) {
 }
 function newProject(name, demo) {
   return linkDoc({
-    v: 1, id: uid(), name: name || 'Novi projekt', createdAt: Date.now(), updatedAt: Date.now(),
-    meta: { gradjevina: demo ? 'Stambena zgrada s jednim stanom i garažom (P+1)' : '', lokacija: '', investitor: '', investitorOib: '', investitorAdr: '', izvodjac: '', izvodjacOib: '', izvodjacAdr: '', projektant: '', nadzor: '', pocetak: '', trajanjeDana: 180, jamstvoIzvrsenje: 10, jamstvoNedostaci: 5, jamstveniRokGod: 2, kaznaPromila: 1, mjesto: 'Zagreb' },
-    pdf: demo ? { url: DEMO_PDF_URL, name: 'Primjer: nacrti obiteljske kuće (10 str.)', demo: true } : null,
+    v: 1, id: uid(), name: tx(name || 'Novi projekt'), lang: LANG, createdAt: Date.now(), updatedAt: Date.now(),
+    meta: { gradjevina: demo ? tx('Stambena zgrada s jednim stanom i garažom (P+1)') : '', lokacija: '', investitor: '', investitorOib: '', investitorAdr: '', izvodjac: '', izvodjacOib: '', izvodjacAdr: '', projektant: '', nadzor: '', pocetak: '', trajanjeDana: 180, jamstvoIzvrsenje: 10, jamstvoNedostaci: 5, jamstveniRokGod: 2, kaznaPromila: 1, mjesto: 'Zagreb' },
+    pdf: demo ? { url: DEMO_PDF_URL, name: tx('Primjer: nacrti obiteljske kuće (10 str.)'), demo: true } : null,
     pageScale: {}, // page -> {mPerPt, src} aktivnog dokumenta (isti objekt kao docs[].pageScale)
-    docs: demo ? [{ id: 'demo', name: DEMO_NAME, url: DEMO_PDF_URL, demo: true, pageScale: {} }] : [], docId: demo ? 'demo' : null,
-    phases: PHASES.map((p) => ({ ...p })),
+    docs: demo ? [{ id: 'demo', name: tx(DEMO_NAME), url: DEMO_PDF_URL, demo: true, pageScale: {} }] : [], docId: demo ? 'demo' : null,
+    phases: PHASES.map((p) => ({ ...p, n: tx(p.n) })),
     items: demo ? demoItems() : [],
     mode: lastMode(), build: { ...MD.DEFAULT_BUILD }, buildLinked: !!demo, model: demo ? MD.demoModel() : null, modelType: demo ? 'nacrt' : null, mig: 7,
     meas: [],
@@ -236,12 +238,25 @@ async function openProject(id) {
   P = JSON.parse(JSON.stringify(body.data));
   if (!P.mode || !allowedModes().includes(P.mode)) P.mode = lastMode(); // stariji projekti i vrste izvan licence
   const mig0 = P.mig; migrate(P);
+  if (await relang(P)) { if (P.model) applySlots([...new Set(P.items.filter((i) => i.slot).map((i) => i.slot))]); touch(false); } // stavke izvedbe se slažu iznova na jeziku sučelja
   undoStack = [];
   try { localStorage.setItem('gp.last', P.id); } catch {}
   setSave(cap.db ? 'Spremljeno u oblak' : 'Spremljeno u ovom pregledniku');
   await loadPdfForProject();
   if (P.mig !== mig0) { if (P.relink) { delete P.relink; if (P.buildLinked && P.model) applySlots(linkSlots()); if (P.modelSpec) aiReadLog({ ok: true, msg: 'migracija: ' + (P.chat[P.chat.length - 1]?.content || '').slice(0, 600), parts: P.modelSpec.parts.map((q) => ({ name: q.name, inset: q.inset, insetAi: q.insetAi })), sides: P.modelSpec.facades.map((f) => ({ n: f.name, side: f.side, ai: f.sideAi })), vols: MD.volsOf(P.model).map((v) => ({ fp: v.fp, ops: v.openings.length, bk: (v.balconies || []).length })) }); } touch(); }
   renderAll();
+}
+// Projekt nastao na drugom jeziku: tekstovi koje je program sam upisao (primjer, stavke izvedbe, katalog, faze) prelaze na jezik
+// sučelja; ono što je upisao korisnik nema u rječniku pa ostaje kakvo je. Ugovor koji nije ručno uređen složi se ponovno.
+async function relang(p) {
+  const from = p.lang || 'hr'; if (from === LANG) return false;
+  const toHr = await reverseOf(from), f = (x) => (typeof x === 'string' && x ? tx(toHr(x)) : x);
+  for (const it of p.items || []) { it.desc = f(it.desc); it.basis = f(it.basis); it.unit = f(it.unit); }
+  (p.phases || []).forEach((ph) => { ph.n = f(ph.n); }); p.name = f(p.name); if (p.meta) p.meta.gradjevina = f(p.meta.gradjevina);
+  (p.docs || []).forEach((d) => { d.name = f(d.name); });
+  if (p.contract && !p.contract.edited) p.contract = null;
+  p.lang = LANG;
+  return true;
 }
 // aktivni dokument projekta: P.pdf i P.pageScale uvijek pokazuju na njega
 function linkDoc(p) {
@@ -667,7 +682,7 @@ function assignMeasModal(m, existing) {
       if (sel.value === '__new') {
         const d = $('#nDesc', md).value.trim(); if (!d) return toast('Upiši opis stavke.');
         const g = $('#nGroup', md).value;
-        it = { id: uid(), group: g, desc: d, unit: $('#nUnit', md).value, qty: 0, price: null, priceSrc: null, phase: groupOf(g).ph, status: 'mjereno', qtyMode: 'meas', basis: 'Izmjereno na nacrtu.' };
+        it = { id: uid(), group: g, desc: d, unit: $('#nUnit', md).value, qty: 0, price: null, priceSrc: null, phase: groupOf(g).ph, status: 'mjereno', qtyMode: 'meas', basis: tx('Izmjereno na nacrtu.') };
         P.items.push(it);
       } else it = P.items.find((i) => i.id === sel.value);
       const old = P.items.find((i) => i.id === m.itemId);
@@ -810,7 +825,7 @@ function rbMap() {
 // količina brze stavke iz 3D modela: A ploha krova, F tlocrt, P opseg, W broj prozora i stijena, G staklena ograda (m)
 function tq(code, Q) { if (!code) return 0; if (!Q) return +code || 0; return code === 'A' ? Q.roofA : code === 'F' ? Q.A : code === 'P' ? Q.per : code === 'W' ? (Q.winN || 0) + (Q.slideN || 0) : code === 'G' ? Q.railGlass || 0 : 'VOD'.includes(code) ? (() => { const g = iskopQ(); return !g ? 0 : code === 'V' ? g.V : code === 'D' ? g.Ab : g.Vodvoz * rastK(); })() : +code || 0; }
 function krovQ() { try { return P.model ? MD.quantities(P.model) : null; } catch { return null; } }
-function krovAdd(desc, unit, qty, price, group) { if (!(price > 0)) { const c = cjenikFor(desc); if (c) price = c.p; } P.items.push({ id: uid(), group: group || TM().g || 'g14', desc: (String(desc).trim().charAt(0).toUpperCase() + String(desc).trim().slice(1)).slice(0, 240), unit: unit || 'kom', qty: qty > 0 ? r2(qty) : 0, price: price > 0 ? r2(price) : null, priceSrc: null, phase: groupOf(group || TM().g || 'g14').ph, status: 'rucno', qtyMode: 'manual', basis: 'Upisano u ponudu.' }); }
+function krovAdd(desc, unit, qty, price, group) { desc = tx(desc); unit = tx(unit || 'kom'); if (!(price > 0)) { const c = cjenikFor(desc); if (c) price = c.p; } P.items.push({ id: uid(), group: group || TM().g || 'g14', desc: (String(desc).trim().charAt(0).toUpperCase() + String(desc).trim().slice(1)).slice(0, 240), unit: unit || 'kom', qty: qty > 0 ? r2(qty) : 0, price: price > 0 ? r2(price) : null, priceSrc: null, phase: groupOf(group || TM().g || 'g14').ph, status: 'rucno', qtyMode: 'manual', basis: 'Upisano u ponudu.' }); }
 // rečenica (upisana ili izgovorena) → stavke; AI ako je dostupan, inače jednostavno čitanje „opis količina jedinica po cijena”
 async function krovParse(text) {
   const unitOf = (u) => { u = String(u || '').toLowerCase(); return /m3|m³|kubi/.test(u) ? 'm³' : /m2|m²|kvadrat/.test(u) ? 'm²' : /^h$|sat/.test(u) ? 'h' : /^m$|metar|metara|dužn/.test(u) ? 'm' : /pau/.test(u) ? 'paušal' : /sat/.test(u) ? 'sat' : 'kom'; };
@@ -1159,12 +1174,12 @@ async function saveFile(filename, data, mime) {
 function safeName(s) { return (s || 'projekt').replace(/[^\p{L}\p{N}]+/gu, '_').slice(0, 40); }
 function exportCsv() {
   const rb = rbMap(), withPrice = role === 'izvodjac' || P.items.some((i) => i.price);
-  const rows = [['Rb', 'Vrsta radova', 'Opis', 'Jed. mjere', 'Količina'].concat(withPrice ? ['Jed. cijena (EUR)', 'Iznos (EUR)'] : []).concat(['Faza', 'Status'])];
+  const rows = [['Rb', 'Vrsta radova', 'Opis', 'Jed. mjere', 'Količina'].concat(withPrice ? ['Jed. cijena (EUR)', 'Iznos (EUR)'] : []).concat(['Faza', 'Status']).map((h) => tx(h))];
   for (const g of GROUPS) for (const it of ITEMS().filter((i) => i.group === g.id)) {
-    rows.push([rb[it.id], g.n, it.desc, it.unit, fq(it.qty)].concat(withPrice ? [fp(it.price), fp((it.qty || 0) * (it.price || 0))] : []).concat([phaseName(it.phase), STATUS[it.status]?.n || '']));
+    rows.push([rb[it.id], tx(g.n), it.desc, it.unit, fq(it.qty)].concat(withPrice ? [fp(it.price), fp((it.qty || 0) * (it.price || 0))] : []).concat([phaseName(it.phase), tx(STATUS[it.status]?.n || '')]));
   }
   const t = totals();
-  if (withPrice) { rows.push([]); rows.push(['', '', 'Ukupno bez PDV-a', '', '', '', fp(t.sum)]); rows.push(['', '', 'PDV 25 %', '', '', '', fp(t.pdv)]); rows.push(['', '', 'SVEUKUPNO', '', '', '', fp(t.total)]); }
+  if (withPrice) { rows.push([]); rows.push(['', '', tx('Ukupno bez PDV-a'), '', '', '', fp(t.sum)]); rows.push(['', '', tx('PDV 25 %'), '', '', '', fp(t.pdv)]); rows.push(['', '', tx('SVEUKUPNO'), '', '', '', fp(t.total)]); }
   const csv = '﻿' + rows.map((r) => r.map((c) => '"' + String(c ?? '').replace(/"/g, '""') + '"').join(';')).join('\r\n');
   saveFile(`Troskovnik_${safeName(P.name)}.csv`, csv, 'text/csv');
 }
@@ -1267,7 +1282,7 @@ function blocksXml(node) {
   return out;
 }
 function makeDocx(html) {
-  const bodyXml = blocksXml(parseHtml(html));
+  const bodyXml = blocksXml(parseHtml(trHtml(html))); // izvoz u jeziku sučelja
   return zipStore([
     ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>'],
     ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
@@ -1326,7 +1341,8 @@ function krovUgovorExtras() {
     } catch (e) { console.warn(e); $('#ugFill').disabled = false; toast('Nisam uspio pročitati podatke. Upiši ih u polja ispod.'); }
   };
 }
-function contractHtml() {
+function contractHtml() { return trHtml(contractHtmlSrc()); }
+function contractHtmlSrc() {
   if (isTrade()) return krovContractHtml();
   const M = P.meta, t = totals(), d = (x) => esc(x || '______________');
   const phases = P.phases.filter((p) => t.byPhase[p.id] > 0);
@@ -1343,7 +1359,7 @@ function contractHtml() {
 <table><tr><td>Iznos bez PDV-a</td><td class="n">${fp(t.sum)} €</td></tr><tr><td>PDV 25 %</td><td class="n">${fp(t.pdv)} €</td></tr><tr><td><b>Ukupno</b></td><td class="n"><b>${fp(t.total)} €</b></td></tr></table>
 <p>Jedinične cijene su nepromjenjive. Konačna cijena utvrđuje se prema stvarno izvedenim količinama upisanima u građevinsku knjigu i ovjerenima od nadzornog inženjera.</p>
 <h4>Članak 3. Rokovi</h4>
-<p>Izvođač počinje s radovima ${M.pocetak ? 'dana ' + esc(new Date(M.pocetak).toLocaleDateString('hr-HR')) : 'u roku od 8 dana od uvođenja u posao'} i dovršava ih u roku od <b>${esc(M.trajanjeDana || '___')}</b> kalendarskih dana od uvođenja u posao.</p>
+<p>Izvođač počinje s radovima ${M.pocetak ? 'dana ' + esc(new Date(M.pocetak).toLocaleDateString(LOCALE)) : 'u roku od 8 dana od uvođenja u posao'} i dovršava ih u roku od <b>${esc(M.trajanjeDana || '___')}</b> kalendarskih dana od uvođenja u posao.</p>
 <h4>Članak 4. Plaćanje po fazama</h4>
 <p>Investitor plaća izvedene radove na temelju privremenih situacija, ovjerenih od nadzornog inženjera, u roku od 15 dana od zaprimanja eRačuna. Okvirna raspodjela po fazama gradnje:</p>
 <table><tr><th>#</th><th>Faza</th><th>Iznos bez PDV-a</th><th>Udio</th></tr>${payRows || '<tr><td colspan="4">Raspodjela se popunjava kad troškovnik ima cijene.</td></tr>'}</table>
@@ -1446,7 +1462,7 @@ function rastK() { return (P.krov && +P.krov.rast >= 1 && +P.krov.rast) || MD.op
 function iskopArg(p = P) { return p.iskop ? { ...p.iskop, ...(p.krov && +p.krov.rast >= 1 ? { rast: +p.krov.rast } : {}) } : undefined; }
 function pitSpec() {
   const g = iskopQ(); if (!g) return null;
-  return { bottom: g.bottom, top: g.top, d: g.d, fp: P.model.fp, heap: g.Vodvoz * rastK(), labels: [`dubina ${fq(g.d)} m`, `iskop ${fq(r2(g.V))} m³ · dno ${fq(r2(g.Ab))} m²`] };
+  return { bottom: g.bottom, top: g.top, d: g.d, fp: P.model.fp, heap: g.Vodvoz * rastK(), labels: [TX`dubina ${fq(g.d)} m`, TX`iskop ${fq(r2(g.V))} m³ · dno ${fq(r2(g.Ab))} m²`] };
 }
 function v3dBuild() { V.pitSpec = pitSpec(); V.build(P.model, P.build); }
 function applyPit() { if (V && V.model && JSON.stringify(V.pitSpec || null) !== JSON.stringify(pitSpec())) V.setPit(pitSpec()); }
@@ -1596,7 +1612,7 @@ function bindObjekt(side) {
 }
 function buildCost() { return P.items.filter((i) => i.slot).reduce((s, i) => s + (i.qty || 0) * (i.price || 0), 0); }
 const bkey = (b) => MD.BUILD_KEYS.map((k) => b[k]).join('|');
-const eur0 = (n) => new Intl.NumberFormat('hr-HR', { maximumFractionDigits: 0 }).format(Math.round(n / 10) * 10) + ' €';
+const eur0 = (n) => new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 }).format(Math.round(n / 10) * 10) + ' €';
 
 /* ---------- 3D PRIKAZ ---------- */
 let VZ = null, V = null, V3P = null, v3dStage = 5, sideTab = 'izvedba';
@@ -2117,7 +2133,7 @@ function show3dInfo(part, pt, snap) {
 }
 function shotCaption(label) {
   const t = totals();
-  return `${P.name}\n${label} · ${t.sum ? 'troškovnik ' + eur(t.total) + ' s PDV-om' : 'prema nacrtima i troškovniku'} · ${new Date().toLocaleDateString('hr-HR')}`;
+  return `${P.name}\n${label} · ${t.sum ? 'troškovnik ' + eur(t.total) + ' s PDV-om' : 'prema nacrtima i troškovniku'} · ${new Date().toLocaleDateString(LOCALE)}`;
 }
 async function shot3d(label) {
   if (!V) return;
@@ -2167,7 +2183,7 @@ function itemsForAi() {
 function systemPrompt() {
   const t = totals();
   return `Ti si AI asistent u građevinskom programu za izradu troškovnika i ugovora (Hrvatska, EU). Korisnik je ${role === 'izvodjac' || isTrade() ? 'IZVOĐAČ radova (upisuje jedinične cijene, radi ponudu i ugovor)' : 'PROJEKTANT (radi opise stavki i količine, projektantski troškovnik)'}.
-Odgovaraj kratko, na hrvatskom. Kad korisnik traži promjenu troškovnika (dodaj, promijeni, obriši, cijena, faza), ODMAH je napravi alatima, a u odgovoru kratko reci što si napravio. Sve što ti dodaš ili promijeniš ostaje označeno kao AI prijedlog dok korisnik ne potvrdi.
+${LANG === 'en' ? 'Odgovaraj kratko, NA ENGLESKOM (korisnik koristi englesko sučelje): i odgovore i opise stavki, obrazloženja i tekst ugovora piši na engleskom, s jedinicama ea, LS, set umjesto kom, paušal, kompl.' : 'Odgovaraj kratko, na hrvatskom.'} Kad korisnik traži promjenu troškovnika (dodaj, promijeni, obriši, cijena, faza), ODMAH je napravi alatima, a u odgovoru kratko reci što si napravio. Sve što ti dodaš ili promijeniš ostaje označeno kao AI prijedlog dok korisnik ne potvrdi.
 Pravila: količine računaj iz podataka s nacrta (kote, površine, sastavi slojeva) i UVIJEK upiši obrazloženje izračuna u polje "obrazlozenje". Ako podatak ne možeš pouzdano odrediti, upiši količinu 0 i u obrazloženju reci kako je izmjeriti. Ne izmišljaj: jasno razlikuj izračun od procjene. Cijene su u EUR bez PDV-a (PDV 25 %). Ne obećavaj pravnu valjanost ugovora.
 Vrste radova (grupa): ${GROUPS.map((g) => g.id + ' = ' + g.n).join('; ')}.
 Faze: ${P.phases.map((p) => p.id + ' = ' + p.n).join('; ')}.${isTrade() ? `\nVRSTA PROGRAMA: ${TM().n.toUpperCase()}. Korisnik je: ${TM().tko}. Radi ponudu samo za svoju struku. Nove stavke stavljaj samo u skupine ${TM().groups.join(', ')}; ostale stavke projekta se u ovoj vrsti ne prikazuju i ne zbrajaju. Ugovor: ${TM().ugovor}.` : ''}
@@ -2402,7 +2418,7 @@ async function onJsonFile(file) {
 // Kad program ne radi unutar claude.ai, a poslužitelj poznaje prijavljenog korisnika (/api/me), podaci se spremaju
 // po korisniku na poslužitelj. Sučelje je isto kao cap.db/cap.assets/cap.dl/cap.dict pa ostatak programa ne zna razliku.
 let WEB = null;
-const APP_V = '0.29'; // ista vrijednost kao APP_V u server/worker.js
+const APP_V = '0.30'; // ista vrijednost kao APP_V u server/worker.js
 // Otvorena kartica ne smije ostati na staroj inačici: kad poslužitelj javi noviju, program spremi rad i sam se osvježi.
 // Isto tako, ako je AI u međuvremenu uključen na poslužitelju, uključuje se i ovdje bez ponovne prijave.
 let webChecking = false;
@@ -2439,7 +2455,7 @@ async function webCaps() {
   if (SR) {
     const cb = {}; let rec = null;
     cap.dict = { onPartial: (f) => { cb.p = f; }, onFinal: (f) => { cb.f = f; }, onState: (f) => { cb.s = f; },
-      start: () => new Promise((res, rej) => { rec = new SR(); rec.lang = 'hr-HR'; rec.interimResults = true; rec.continuous = true;
+      start: () => new Promise((res, rej) => { rec = new SR(); rec.lang = LOCALE; rec.interimResults = true; rec.continuous = true;
         rec.onstart = () => { cb.s && cb.s({ state: 'listening' }); res(); };
         rec.onresult = (e) => { for (let i = e.resultIndex; i < e.results.length; i++) { const t = e.results[i][0].transcript.trim(); if (e.results[i].isFinal) cb.f && cb.f({ text: t }); else cb.p && cb.p({ text: t }); } };
         rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') rej(Object.assign(new Error('mikrofon'), { code: 'not_granted' })); };
@@ -2503,6 +2519,8 @@ async function initCaps() {
   setupDictation();
 }
 async function boot() {
+  watchDom(); // u drugom jeziku prevodi sve što se pojavi na ekranu (na hrvatskom ne radi ništa)
+  const lsel = $('#langSel'); if (lsel) { lsel.value = LANG; lsel.onchange = () => { flushSave(); setLang(lsel.value); }; }
   $$('.tabs [data-view]').forEach((b) => b.onclick = () => showView(b.dataset.view));
   $('#roleP').onclick = () => setRole('projektant'); $('#roleI').onclick = () => setRole('izvodjac');
   $('#modeSel').innerHTML = allowedModes().map((k) => `<option value="${k}">${esc(MODES[k].n)}</option>`).join('');

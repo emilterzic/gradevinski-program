@@ -3,7 +3,7 @@
 Bazni građevinski program za EU: nacrt (PDF/BIM) → izmjera (AI prijedlog + ručno) → troškovnik → ugovor.
 Korisnici: **projektant** (opisi i količine, projektantski troškovnik) i **izvođač** (cijene, ponuda, ugovor).
 
-## Stanje: v0.28 (studeni 2026.)
+## Stanje: v0.30 (studeni 2026.)
 
 Web aplikacija u mapi `web/` (čisti HTML + JavaScript, bez build koraka):
 
@@ -59,6 +59,10 @@ Web aplikacija u mapi `web/` (čisti HTML + JavaScript, bez build koraka):
   izdvajanje etaže, presjek (uzdužni, poprečni, vodoravni) s klizačem, prozirni prikaz, svojstva kliknutog elementa
   (prozor, vrata, zid, balkon: mjere, etaža, pročelje, izvedba) uz stavke troškovnika. AI sažetak ima red „kontrola”
   (pročelja n/4, otvori pročitani i bez zida, balkoni viđeni na pročeljima a nisu u modelu).
+- **Engleski jezik** (v0.30): isti program, izbor jezika gore desno ili adresa `?lang=en`. Prevedeni su sučelje, stavke
+  izvedbe i katalog, ponuda, ugovor, izvoz u Word i CSV, prijava i odgovori AI asistenta. Projekt se pri otvaranju prebaci
+  na jezik sučelja (tekst koji je upisao korisnik ostaje). Novi jezik je novi rječnik u `web/lang/`. Zasad je to samo jezik:
+  jedinice su metričke, cijene u eurima, ugovor po hrvatskom pravu.
 - **Zemljani radovi: iskop po zadanoj dubini** (v0.28): dubina se upiše ili izgovori („1,73”, „metar i pol”, „173 cm”),
   3D prikaz pokaže građevinsku jamu u mjerilu s kotom dubine, a iskop, odvoz, šljunčani nasip, zatrpavanje i drenaža
   izračunaju se iz jame (radni prostor, pokos) i upišu u ponudu. Količine su za ponudu, u sraslom stanju.

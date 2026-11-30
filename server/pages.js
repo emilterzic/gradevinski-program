@@ -25,10 +25,15 @@ export const LOGIN_HTML = page('BIS program – prijava', `<form class="wrap" id
 <h1>BIS program</h1><p class="sub">Bridgeline Intelligence Systems</p>
 <label for="u">Korisničko ime</label><input id="u" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
 <label for="p">Lozinka</label><input id="p" name="password" type="password" autocomplete="current-password" required>
-<button class="p w" id="b" type="submit">Prijava</button><div class="msg" id="msg" role="alert"></div></form>`,
-`$('#f').onsubmit=async(e)=>{e.preventDefault();const b=$('#b');b.disabled=true;msg('');
+<button class="p w" id="b" type="submit">Prijava</button><div class="msg" id="msg" role="alert"></div>
+<p class="sub" style="margin-top:14px;text-align:center"><a href="?lang=hr">Hrvatski</a> · <a href="?lang=en">English</a></p></form>`,
+// jezik prijave: ?lang=en ili zadnji odabir u programu (gp.lang); poruke poslužitelja se prevode po popisu
+`let L='hr';try{const q=new URLSearchParams(location.search).get('lang');if(q==='en'||q==='hr')localStorage.setItem('gp.lang',q);L=localStorage.getItem('gp.lang')||'hr'}catch{}
+const EN={'Korisničko ime':'Username','Lozinka':'Password','Prijava':'Sign in'},ER=[[/nisu točni/,'Wrong username or password.'],[/Previše pokušaja/,'Too many attempts. Try again in 15 minutes.'],[/Upiši korisničko ime/,'Enter your username and password.'],[/./,'Sign-in failed. Try again.']];
+if(L==='en'){document.documentElement.lang='en';document.title='BIS program – sign in';document.querySelectorAll('label,button').forEach((e)=>{const t=e.textContent.trim();if(EN[t])e.textContent=EN[t]})}
+$('#f').onsubmit=async(e)=>{e.preventDefault();const b=$('#b');b.disabled=true;msg('');
 try{const u=$('#u').value,r=await api('/api/login',{username:u,key:await stretch(u,$('#p').value)});location.href=r.role==='admin'?'/admin':'/'}
-catch(x){msg(x.message);b.disabled=false}};`);
+catch(x){msg(L==='en'?ER.find((r)=>r[0].test(x.message))[1]:x.message);b.disabled=false}};`);
 
 export const SETUP_HTML = page('BIS program – postavljanje', `<form class="wrap" id="f" autocomplete="off">
 <h1>Prvo postavljanje</h1><p class="sub">Otvori račun administratora. Ova stranica radi samo dok nema nijednog korisnika.</p>
