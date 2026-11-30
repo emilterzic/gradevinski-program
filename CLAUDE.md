@@ -166,3 +166,7 @@
   Pripremljene upute s gumba: `sendChat(uputa, { show })` – u razgovoru se vidi kratki tekst na jeziku sučelja, AI dobiva `ask`.
   Rečenice s brojevima u sučelju idu kroz `TX` (test 3c u `tests/i18n.test.mjs` provjerava da svaki `TX` ima prijevod).
   `<option>` uvijek s `value`: prevoditelj ekrana mijenja tekst opcije. Broj etaža za prikaz: `etz()` (na engleskom „3 storeys”).
+- Mjere jame (v0.33): `pitGeom` vraća `X`, `Y` (opisani pravokutnik dna: tlocrt + radni prostor), `Z` (= dubina), `Xt`, `Yt` (vrh s
+  pokosom) i `rect`. X i Y idu po nacrtu (X = vodoravno na nacrtu): kad je model iz nacrta u 3D-u zakrenut (`MD.specRot(spec)`,
+  dvostrešni/jednostrešni krov sa sljemenom vodoravno), `iskopQ()` ih zamijeni i postavi `swap`. Ploča iskopa: tri pločice X/Y/Z;
+  3D: kote X i Y na terenu uz stražnji i desni rub jame (kota dubine Z je na prednjem lijevom uglu), natpisi kratki (mjera dna).

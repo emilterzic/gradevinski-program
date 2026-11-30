@@ -1,4 +1,4 @@
-// BIS program – v0.32
+// BIS program – v0.33
 // Nacrt (PDF + mjerenje) → stavke (AI prijedlog / ručno / izmjereno / potvrđeno) → troškovnik → ugovor, uz AI asistenta.
 import * as pdfjsLib from './lib/pdf.min.js';
 import * as MD from './model.js'; // model objekta, opcije izvedbe s okvirnim cijenama, količine, informativna statika
@@ -1507,13 +1507,15 @@ function applySlots(slots, force) {
 }
 // Građevinska jama (zemljani radovi): P.iskop {d, rp, n, sl, zat, dren}, mijenja se samo preko setIskop().
 // Dubinu zadaje korisnik (upis, govor, asistent); 3D prikaz crta jamu u mjerilu, a stavke utora „iskop” prate jamu.
-function iskopQ() { try { return P.model ? MD.pitGeom(P.model, P.iskop) : null; } catch { return null; } }
+// X i Y jame idu po nacrtu (X = vodoravno na nacrtu): ako je model u 3D-u zakrenut za 90°, osi se zamijene (swap, za kote u 3D-u)
+function iskopQ() { try { const g = P.model ? MD.pitGeom(P.model, P.iskop) : null; if (g && P.modelType === 'ai' && MD.specRot(P.modelSpec)) { [g.X, g.Y, g.Xt, g.Yt] = [g.Y, g.X, g.Yt, g.Xt]; g.swap = true; } return g; } catch { return null; } }
 // koeficijent rastresitosti: onaj koji je korisnik upisao u ponudi (P.krov.rast), inače iz vrste tla
 function rastK() { return (P.krov && +P.krov.rast >= 1 && +P.krov.rast) || MD.optOf('tlo', P.build.tlo).rast; }
 function iskopArg(p = P) { return p.iskop ? { ...p.iskop, ...(p.krov && +p.krov.rast >= 1 ? { rast: +p.krov.rast } : {}) } : undefined; }
 function pitSpec() {
   const g = iskopQ(); if (!g) return null;
-  return { bottom: g.bottom, top: g.top, d: g.d, fp: P.model.fp, heap: g.Vodvoz * rastK(), labels: [uText(TX`dubina ${fq(g.d)} m`), uText(TX`iskop ${fq(r2(g.V))} m³ · dno ${fq(r2(g.Ab))} m²`)] };
+  return { bottom: g.bottom, top: g.top, d: g.d, fp: P.model.fp, heap: g.Vodvoz * rastK(), swap: !!g.swap, labels: [uText(TX`Z dubina ${fq(g.d)} m`), uText(TX`iskop ${fq(r2(g.V))} m³ · dno ${fq(r2(g.Ab))} m²`),
+    uText(TX`X širina ${fq(r2(g.X))} m`), uText(TX`Y duljina ${fq(r2(g.Y))} m`)] }; // u 3D-u kratko (mjera dna); vrh s pokosom piše u ploči
 }
 function v3dBuild() { V.pitSpec = pitSpec(); V.build(P.model, P.build); }
 function applyPit() { if (V && V.model && JSON.stringify(V.pitSpec || null) !== JSON.stringify(pitSpec())) V.setPit(pitSpec()); }
@@ -1540,7 +1542,9 @@ function iskopHtml() {
     <div class="isk-row"><input id="iskD" inputmode="decimal" autocomplete="off" placeholder="npr. 1,73" value="${x ? esc(uLenIn(x.d)) : ''}" aria-describedby="iskHint"><span class="isk-u">m</span><button class="btn" id="iskMic" type="button">Govori</button></div>
     <div class="isk-chips">${US ? [2, 3, 4, 5, 6, 8, 10].map((f) => `<button class="chip" data-iskd="${r2(f * 0.3048)}" type="button" aria-pressed="${!!x && x.d === r2(f * 0.3048)}">${f} ft</button>`).join('') : [0.5, 1, 1.5, 2, 2.5, 3].map((c) => `<button class="chip" data-iskd="${c}" type="button" aria-pressed="${!!x && x.d === c}">${fq(c)} m</button>`).join('')}</div>
     <p class="note" id="iskHint">${US ? 'Type or say the depth: “5 ft 8 in”, “six feet”, “68 in”. A number alone means feet.' : 'Upiši ili reci dubinu: „1,73”, „metar i pol”, „173 cm”.'}</p>
-    ${g ? `<div class="isk-res"><div><span>Obujam iskopa</span><b>${fq(r2(g.V))} m³</b></div><div><span>Dno jame</span><b>${fq(r2(g.Ab))} m²</b></div><div><span>Odvoz, rastresito</span><b>${fq(r2(g.Vodvoz * tlo.rast))} m³</b></div><div><span>Tura kamiona (${fq(kam)} m³)</span><b>${Math.ceil(g.Vodvoz * tlo.rast / kam)}</b></div></div>
+    ${g ? `<div class="isk-dims" aria-label="Mjere jame"><div><span>Širina (X)</span><b>${fq(r2(g.X))} m</b></div><div><span>Duljina (Y)</span><b>${fq(r2(g.Y))} m</b></div><div><span>Dubina (Z)</span><b>${fq(r2(g.Z))} m</b></div></div>
+    <p class="note isk-dn"><span>${g.rect ? 'Mjere dna jame: tlocrt objekta i radni prostor sa svake strane.' : 'Mjere dna jame (najveća širina i duljina): tlocrt objekta i radni prostor sa svake strane.'}</span>${g.n > 0 ? ' <span>' + TX`Na vrhu, s pokosom: ${fq(r2(g.Xt))} × ${fq(r2(g.Yt))} m.` + '</span>' : ''}</p>
+    <div class="isk-res"><div><span>Obujam iskopa</span><b>${fq(r2(g.V))} m³</b></div><div><span>Dno jame</span><b>${fq(r2(g.Ab))} m²</b></div><div><span>Odvoz, rastresito</span><b>${fq(r2(g.Vodvoz * tlo.rast))} m³</b></div><div><span>Tura kamiona (${fq(kam)} m³)</span><b>${Math.ceil(g.Vodvoz * tlo.rast / kam)}</b></div></div>
     <details class="isk-more" ${iskMore ? 'open' : ''}><summary>Radni prostor, pokos i prateći radovi</summary>
       <label class="isk-f">Radni prostor oko objekta <span><input id="iskRp" inputmode="decimal" value="${esc(uLenIn(g.rp))}"> m</span></label>
       <div class="isk-f"><span>Stranice jame</span><div class="seg">${POK.map(([n, l]) => `<button type="button" data-iskn="${n}" aria-pressed="${g.n === n}">${l}</button>`).join('')}</div></div>
@@ -2273,11 +2277,11 @@ function aiTools() {
     { name: 'iskop', description: 'Zemljani radovi: građevinska jama ispod objekta. dubina u metrima (npr. 1.73, točno kako je korisnik rekao); radniProstor = širina radnog prostora oko objekta u m; pokos = vodoravni pomak stranice po metru dubine (0 = okomito, 0.5 = 2:1, 1 = 1:1, 1.5 = 1:1,5); sljunak = debljina šljunčanog nasipa na dnu u m (0 = bez); zatrpavanje i drenaza true/false; ukloni: true briše jamu. Bez polja vraća trenutno stanje. Mijenja 3D prikaz jame i stavke iskopa, odvoza, nasipa, zatrpavanja i drenaže. Dubinu nikad ne pretpostavljaj: ako je korisnik nije rekao, pitaj.', inputSchema: { type: 'object', properties: { dubina: { type: 'number' }, radniProstor: { type: 'number' }, pokos: { type: 'number' }, sljunak: { type: 'number' }, zatrpavanje: { type: 'boolean' }, drenaza: { type: 'boolean' }, ukloni: { type: 'boolean' } } },
       execute: (a = {}) => { if (!ensureModel()) return { greska: 'Za iskop treba tlocrt objekta: korisnik učitava nacrt ili zadaje dimenzije (alat model_3d).' };
         const patch = {}; if (a.dubina > 0) patch.d = a.dubina; if (a.radniProstor >= 0) patch.rp = a.radniProstor; if (a.pokos >= 0) patch.n = a.pokos; if (a.sljunak >= 0) patch.sl = a.sljunak; if (typeof a.zatrpavanje === 'boolean') patch.zat = a.zatrpavanje; if (typeof a.drenaza === 'boolean') patch.dren = a.drenaza;
-        if (!a.ukloni && !Object.keys(patch).length) { const g0 = iskopQ(); return g0 ? { dubina: g0.d, radniProstor: g0.rp, pokos: g0.n, obujam_m3: r2(g0.V), dno_m2: r2(g0.Ab), zatrpavanje_m3: r2(g0.Vzat), sljunak_m3: r2(g0.Vsl) } : { stanje: 'dubina iskopa nije zadana' }; }
+        if (!a.ukloni && !Object.keys(patch).length) { const g0 = iskopQ(); return g0 ? { dubina: g0.d, sirinaX_m: r2(g0.X), duljinaY_m: r2(g0.Y), vrhX_m: r2(g0.Xt), vrhY_m: r2(g0.Yt), radniProstor: g0.rp, pokos: g0.n, obujam_m3: r2(g0.V), dno_m2: r2(g0.Ab), zatrpavanje_m3: r2(g0.Vzat), sljunak_m3: r2(g0.Vsl) } : { stanje: 'dubina iskopa nije zadana' }; }
         if (!a.ukloni && !MD.normIskop(P.iskop) && !(patch.d > 0)) return { greska: 'Dubina iskopa nije zadana: pitaj korisnika za dubinu u metrima.' };
         const before = undoStack.length, g = setIskop(a.ukloni ? null : patch); if (undoStack.length > before) undoStack.pop(); // poništavanje ide preko AI koraka
         aiLog.push(g ? `⛏ iskop: dubina ${fq(g.d)} m, ${MD.pokosTxt(g.n)}, obujam ${fq(r2(g.V))} m³` : '⛏ iskop uklonjen');
-        return g ? { ok: true, dubina: g.d, radniProstor: g.rp, pokos: g.n, obujam_m3: r2(g.V), dno_m2: r2(g.Ab), odvoz_m3: r2(g.Vodvoz * rastK()), zatrpavanje_m3: g.zat ? r2(g.Vzat) : 0, sljunak_m3: r2(g.Vsl), drenaza_m: g.dren ? r2(g.per0) : 0 } : { ok: true, uklonjeno: true }; } },
+        return g ? { ok: true, dubina: g.d, sirinaX_m: r2(g.X), duljinaY_m: r2(g.Y), vrhX_m: r2(g.Xt), vrhY_m: r2(g.Yt), radniProstor: g.rp, pokos: g.n, obujam_m3: r2(g.V), dno_m2: r2(g.Ab), odvoz_m3: r2(g.Vodvoz * rastK()), zatrpavanje_m3: g.zat ? r2(g.Vzat) : 0, sljunak_m3: r2(g.Vsl), drenaza_m: g.dren ? r2(g.per0) : 0 } : { ok: true, uklonjeno: true }; } },
     { name: 'odaberi_izvedbu', description: 'Izvedba objekta: temelji, konstrukcija, krov, fasada, stolarija. Pošalji samo polja koja mijenjaš; bez polja vraća trenutno stanje. Mijenja 3D model i pripadne stavke troškovnika (okvirne cijene, AI prijedlog). Vrijednosti: ' + [...MD.BUILD_KEYS, 'seizmika'].map((k) => k + ': ' + MD.OPT[k].opts.map((o) => o.id + ' (' + o.n + ')').join(' | ')).join('; ') + '. Vraća odabir, okvirni trošak stavki izvedbe i informativnu provjeru statike.', inputSchema: { type: 'object', properties: Object.fromEntries([...MD.BUILD_KEYS, 'seizmika'].map((k) => [k, { type: 'string' }])) },
       execute: (a = {}) => { if (!ensureModel()) return { greska: '3D model još ne postoji. Korisnik ga slaže gumbom „AI: složi 3D model iz nacrta” u kartici 3D prikaz ili alatom model_3d (tip + dimenzije).' }; const patch = {}; [...MD.BUILD_KEYS, 'seizmika'].forEach((k) => { if (a[k] != null && MD.OPT[k].opts.some((o) => o.id === a[k])) patch[k] = a[k]; });
         const before = undoStack.length, n = Object.keys(patch).length ? setBuild(patch) : 0; if (undoStack.length > before) undoStack.pop(); // poništavanje ide preko AI koraka
@@ -2472,7 +2476,7 @@ async function onJsonFile(file) {
 // Kad program ne radi unutar claude.ai, a poslužitelj poznaje prijavljenog korisnika (/api/me), podaci se spremaju
 // po korisniku na poslužitelj. Sučelje je isto kao cap.db/cap.assets/cap.dl/cap.dict pa ostatak programa ne zna razliku.
 let WEB = null;
-const APP_V = '0.32'; // ista vrijednost kao APP_V u server/worker.js
+const APP_V = '0.33'; // ista vrijednost kao APP_V u server/worker.js
 // Otvorena kartica ne smije ostati na staroj inačici: kad poslužitelj javi noviju, program spremi rad i sam se osvježi.
 // Isto tako, ako je AI u međuvremenu uključen na poslužitelju, uključuje se i ovdje bez ponovne prijave.
 let webChecking = false;

@@ -211,7 +211,7 @@ function assembleAi(a0) {
   const a = normSpecKeep(a0), flatTop = a.roof === 'flat', nP = a.parts.length;
   if (a.fp.length < 3) throw new Error('Obris zgrade nije prepoznat.');
   const fps = specFps(a);
-  const rot = (a.roof === 'gable' || a.roof === 'mono') && a.ridgeDir === 'x'; // sljeme mora ići po osi z
+  const rot = specRot(a); // sljeme mora ići po osi z
   let F = fps;
   if (rot) { F = fps.map((f) => f.map(([x, z]) => [-z, x])); const x0 = Math.min(...F[0].map((p) => p[0])), z0 = Math.min(...F[0].map((p) => p[1])); F = F.map((f) => f.map(([x, z]) => [rd(x - x0), rd(z - z0)])); }
   const SIDES = ['gore', 'desno', 'dolje', 'lijevo'], sideOf = (sd) => (rot && SIDES.includes(sd) ? SIDES[(SIDES.indexOf(sd) + 1) % 4] : sd);
@@ -412,6 +412,8 @@ export function normIskop(x) {
 }
 const polyA = (p) => Math.abs(p.reduce((s, v, i) => { const w = p[(i + 1) % p.length]; return s + v[0] * w[1] - w[0] * v[1]; }, 0)) / 2;
 const polyL = (p) => p.reduce((s, v, i) => { const w = p[(i + 1) % p.length]; return s + Math.hypot(w[0] - v[0], w[1] - v[1]); }, 0);
+// model iz nacrta s dvostrešnim ili jednostrešnim krovom i sljemenom vodoravno na nacrtu u 3D-u je zakrenut za 90° (sljeme ide po osi z)
+export const specRot = (a) => !!a && (a.roof === 'gable' || a.roof === 'mono') && a.ridgeDir === 'x';
 export function pitGeom(m, x) {
   const k = normIskop(x); if (!k || !m || !Array.isArray(m.fp) || m.fp.length < 3) return null;
   const f = { fp: m.fp }, off = (d) => (d > 0.001 ? offsetPoly(f, d) : m.fp.map((v) => [v[0], v[1]]));
@@ -419,7 +421,11 @@ export function pitGeom(m, x) {
   const A0 = polyA(m.fp), V = k.d / 6 * (Ab + 4 * Am + At), sl = Math.min(k.sl, k.d);
   // zatrpavanje = jama − prostor koji zauzima objekt (tlocrt × dubina) − šljunak izvan tlocrta; nasip = cijelo dno × debljina
   const Vzat = Math.max(0, V - A0 * k.d - (Ab - A0) * sl);
-  return { ...k, bottom, top, A0, Ab, At, V, Vsl: Ab * sl, Vzat, Vodvoz: Math.max(0, V - (k.zat ? Vzat : 0)), per0: polyL(m.fp), perB: polyL(bottom), perT: polyL(top), wallA: (polyL(bottom) + polyL(top)) / 2 * Math.hypot(k.d, k.d * k.n) };
+  // mjere po osima: X = širina (vodoravno na tlocrtu), Y = duljina (druga stranica tlocrta), Z = dubina; kod obrisa koji nije
+  // pravokutnik to su mjere opisanog pravokutnika (najveća širina i duljina)
+  const box = (P) => { const xs = P.map((q) => q[0]), zs = P.map((q) => q[1]); return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...zs), y1: Math.max(...zs), X: Math.max(...xs) - Math.min(...xs), Y: Math.max(...zs) - Math.min(...zs) }; };
+  const bb = box(bottom), bt = box(top), rect = Math.abs(bb.X * bb.Y - Ab) < 1e-6 * Math.max(1, Ab);
+  return { ...k, bottom, top, A0, Ab, At, V, X: bb.X, Y: bb.Y, Z: k.d, Xt: bt.X, Yt: bt.Y, boxB: bb, rect, Vsl: Ab * sl, Vzat, Vodvoz: Math.max(0, V - (k.zat ? Vzat : 0)), per0: polyL(m.fp), perB: polyL(bottom), perT: polyL(top), wallA: (polyL(bottom) + polyL(top)) / 2 * Math.hypot(k.d, k.d * k.n) };
 }
 // pokos kao omjer visina : širina (npr. 0,5 → „2:1”), za ispis
 export const pokosTxt = (n) => (!(n > 0) ? 'okomite stranice' : 'pokos ' + (n >= 1 ? '1:' + f2(n).replace(/,00$/, '').replace(/(,\d)0$/, '$1') : f2(1 / n).replace(/,00$/, '').replace(/(,\d)0$/, '$1') + ':1'));

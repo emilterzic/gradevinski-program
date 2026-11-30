@@ -36,4 +36,11 @@ const T = [['1,73', 1.73], ['1.73', 1.73], ['1,73 m', 1.73], ['1.73m', 1.73], ['
   ['metar i 73', 1.73], ['metar sedamdeset tri', 1.73], ['metar i sedamdeset i tri', 1.73], ['jedan metar i sedamdeset tri centimetra', 1.73], ['1 m 73', 1.73], ['2 m 30 cm', 2.3], ['dva osamdeset', 2.8], ['jedan zarez sedam', 1.7], ['1 zarez 73', 1.73], ['tri metra', 3], ['dubina iskopa metar i pol', 1.5], ['iskop 2 metra', 2], ['Dubina je 1,73 metra.', 1.73], ['osamdeset centimetara', 0.8], ['80 cm', 0.8], ['0,8', 0.8], ['15', 15], ['16', 0.16], ['metar i dvadeset', 1.2], ['dva metra i pet centimetara', 2.05],
   ['', null], ['bok', null], ['metar ili dva', null], ['1,7 3', null]];
 for (const [t, e] of T) { const v = parseDubina(t); if (e === null) assert.equal(v, null, `„${t}” nije dubina`); else near(v, e, `„${t}”`); }
+// mjere jame po osima: X širina, Y duljina (dno = tlocrt + radni prostor), Z dubina; vrh s pokosom; L-oblik = opisani pravokutnik
+{ const kuca = MD.autoModel('kuca', { W: 10, D: 8, floors: 1 }), ok = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-9, m + ': ' + a + ' ≠ ' + b);
+  const g1 = MD.pitGeom(kuca, { d: 2 }); ok(g1.X, 11, 'X'); ok(g1.Y, 9, 'Y'); ok(g1.Z, 2, 'Z'); ok(g1.Xt, 11, 'vrh X okomito'); assert.equal(g1.rect, true);
+  const g2 = MD.pitGeom(kuca, { d: 2, n: 1 }); ok(g2.Xt, 15, 'vrh X 1:1'); ok(g2.Yt, 13, 'vrh Y 1:1'); ok(g2.X, 11, 'dno X uz pokos');
+  const g3 = MD.pitGeom(kuca, { d: 1.73, rp: 0.8 }); ok(g3.X, 11.6, 'X s radnim prostorom 0,8'); ok(g3.Z, 1.73, 'Z');
+  const L = { fp: [[0, 0], [12, 0], [12, 4], [5, 4], [5, 10], [0, 10]] }, gL = MD.pitGeom(L, { d: 1, rp: 0.5 });
+  ok(gL.X, 13, 'L-oblik X'); ok(gL.Y, 11, 'L-oblik Y'); assert.equal(gL.rect, false, 'L-oblik nije pravokutnik'); }
 console.log(`iskop: sve provjere prolaze (jama, prateći radovi, ${T.length} primjera dubine)`);

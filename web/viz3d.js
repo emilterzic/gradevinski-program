@@ -743,14 +743,25 @@ export class Viz3D {
     const lm = new THREE.LineBasicMaterial({ color: 0xe8590c, depthTest: false }); lm.userData = { pit: true };
     const t = Math.max(0.15, Math.min(0.5, d * 0.12)), V3 = (x, y, z) => new THREE.Vector3(x, y, z);
     const ln = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([V3(c0[0], 0, c0[1]), V3(c0[0], -d, c0[1]), V3(c0[0] - t, 0, c0[1] + t), V3(c0[0] + t, 0, c0[1] - t), V3(c0[0] - t, -d, c0[1] + t), V3(c0[0] + t, -d, c0[1] - t)]), lm); ln.renderOrder = 998; Lg.add(ln);
-    const label = (text, x, y, z, big) => {
+    const label = (text, x, y, z, big, mid) => {
       const cv = document.createElement('canvas'), g2 = cv.getContext('2d'), fs = 44; g2.font = `600 ${fs}px Inter, system-ui, sans-serif`; const w = Math.ceil(g2.measureText(text).width) + 44; cv.width = w; cv.height = 72;
       g2.font = `600 ${fs}px Inter, system-ui, sans-serif`; g2.fillStyle = big ? '#e8590c' : 'rgba(22,28,36,0.86)'; g2.beginPath(); g2.roundRect(0, 0, w, 72, 16); g2.fill(); g2.fillStyle = '#fff'; g2.textBaseline = 'middle'; g2.fillText(text, 22, 38);
       const tx = new THREE.CanvasTexture(cv); tx.colorSpace = THREE.SRGBColorSpace; const sm = new THREE.SpriteMaterial({ map: tx, depthTest: false, sizeAttenuation: false }); sm.userData = { pit: true, own: true };
-      const sp = new THREE.Sprite(sm), hgt = big ? 0.034 : 0.028; sp.scale.set(hgt * w / 72, hgt, 1); sp.position.set(x, y, z); if (big) sp.center.set(-0.06, 0.5); sp.renderOrder = 999; Lg.add(sp); // kota dubine stoji desno od crte, da je ne prekrije
+      const sp = new THREE.Sprite(sm), hgt = big && !mid ? 0.034 : 0.028; sp.scale.set(hgt * w / 72, hgt, 1); sp.position.set(x, y, z); if (big && !mid) sp.center.set(-0.06, 0.5); sp.renderOrder = 999; Lg.add(sp); // kota dubine stoji desno od crte, da je ne prekrije
     };
     const L = spec.labels || []; if (L[0]) label(L[0], c0[0], -d / 2, c0[1], true);
     if (L[1]) { const bx = bot.reduce((a, q) => a + q[0], 0) / bot.length, bz = bot.reduce((a, q) => a + q[1], 0) / bot.length; label(L[1], bx, -d + 0.05, bz, false); }
+    // kote X i Y na terenu uz stražnji i desni rub jame (izvan jame, kao kote na nacrtu): crta s crticama na krajevima, natpis u sredini.
+    // Natpis kaže mjeru dna; crta ide uz rub otvora na terenu. swap: model je zakrenut, pa X nacrta ide po osi z.
+    if (L[2] || L[3]) {
+      const xs = top.map((q) => q[0]), zs = top.map((q) => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+      const off = Math.max(0.6, Math.min(2, (x1 - x0 + z1 - z0) * 0.04)), y = 0.04, pts = [];
+      const back = (txt) => { const z = z0 - off; pts.push(V3(x0, y, z), V3(x1, y, z), V3(x0, y, z - t), V3(x0, y, z + t), V3(x1, y, z - t), V3(x1, y, z + t), V3(x0, y, z0), V3(x0, y, z), V3(x1, y, z0), V3(x1, y, z)); label(txt, (x0 + x1) / 2, y, z - off * 0.9, true, true); };
+      // kote idu na stražnji i desni rub: kota dubine stoji na prednjem lijevom uglu, pa se natpisi ne preklapaju
+      const side = (txt) => { const x = x1 + off; pts.push(V3(x, y, z0), V3(x, y, z1), V3(x - t, y, z0), V3(x + t, y, z0), V3(x - t, y, z1), V3(x + t, y, z1), V3(x1, y, z0), V3(x, y, z0), V3(x1, y, z1), V3(x, y, z1)); label(txt, x + off * 0.9, y, (z0 + z1) / 2, true, true); };
+      if (spec.swap) { if (L[2]) side(L[2]); if (L[3]) back(L[3]); } else { if (L[2]) back(L[2]); if (L[3]) side(L[3]); }
+      const l2 = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), lm); l2.renderOrder = 998; Lg.add(l2);
+    }
     this.scene.add(Lg); this.pitL = Lg;
     if (!fromBuild) this.setStage(this.stage);
   }

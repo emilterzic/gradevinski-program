@@ -254,6 +254,11 @@ table.recap tr.total td { font-weight: 700; border-bottom: 0; }
 .isk-u { font-size: 20px; font-weight: 600; }
 .isk-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
 .isk-chips .chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.isk-dims { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 2px; }
+.isk-dims > div { background: var(--bg); border: 1px solid var(--accent); border-radius: 8px; padding: 6px 8px; min-width: 0; }
+.isk-dims span { display: block; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.isk-dims b { font-size: 16px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.isk-dn { margin: 2px 0 0; }
 .isk-res { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
 .isk-res > div { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
 .isk-res span { display: block; font-size: 11.5px; color: var(--muted); }
@@ -405,7 +410,7 @@ td.pc .dot-ai, td.pc .dot-kat { position: absolute; left: 3px; top: 16px; margin
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><h1>BIS program</h1><small>v0.31</small></div>
+  <div class="brand"><h1>BIS program</h1><small>v0.33</small></div>
   <button class="proj-btn" id="projBtn" aria-haspopup="true"><span id="projName">Projekt</span> ▾</button>
   <div class="seg" role="group" aria-label="Uloga">
     <button id="roleP" aria-pressed="true">Projektant</button>
