@@ -160,3 +160,9 @@
   `P.units` = jedinice u kojima su upisani opisi stavki; `reunit()` ih pri otvaranju i promjeni izbora složi ponovo iz utora.
   Tekst bez slova (npr. „1:1,5”) `watchDom` preskače: takav se prevodi na izvoru s `tx()`. Novo polje s mjerom mora ići kroz te
   pomoćne funkcije, nikad vlastito množenje. Test: dio 3b u `tests/i18n.test.mjs`.
+- Jezik iz AI-ja i zapisa (v0.32): zapis radnji asistenta (`aiLog`) se piše na hrvatskom i sprema preveden (`tx`, uzorci u `lang/en.js`;
+  znakovi ⛏ ⚙ € ✎ ~ − su u `PREF`). Upute AI-ju završavaju s `AI_JEZIK` (nazivi, napomene i opisi na jeziku sučelja). Nazive koje je AI
+  pročitao s nacrta (dijelovi, pročelja) `relangNames()` pri otvaranju projekta jednom prevede preko AI-ja; `P.aiLang` = jezik tih naziva.
+  Pripremljene upute s gumba: `sendChat(uputa, { show })` – u razgovoru se vidi kratki tekst na jeziku sučelja, AI dobiva `ask`.
+  Rečenice s brojevima u sučelju idu kroz `TX` (test 3c u `tests/i18n.test.mjs` provjerava da svaki `TX` ima prijevod).
+  `<option>` uvijek s `value`: prevoditelj ekrana mijenja tekst opcije. Broj etaža za prikaz: `etz()` (na engleskom „3 storeys”).

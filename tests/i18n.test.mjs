@@ -62,6 +62,35 @@ assert.deepEqual(res.bad, [], 'neprevedeni podaci na engleskom:\n' + res.bad.joi
 // na hrvatskom i na engleskom s metričkim jedinicama pretvorba ne radi ništa
 { const { uText, US, uUnit, uFac } = await import('../web/i18n.js'); assert.equal(US, false); assert.equal(uText('10 × 8 m'), '10 × 8 m'); assert.equal(uUnit('m³'), 'm³'); assert.equal(uFac('m³'), 1); }
 
+// 3c. svaka rečenica složena s TX`…` u kodu ima prijevod (ključ s „{}” na mjestu umetnutih vrijednosti)
+{ const keys = new Set(Object.keys(D).map((k) => k.replace(/\s+/g, ' ').trim())), miss = [];
+  // dijelovi predloška iza „TX`”: tekst između umetanja ${…} (umetanja mogu sadržavati nizove i ugniježđene predloške)
+  const parts = (src, i) => { const out = []; let buf = ''; for (;;) { const c = src[i];
+      if (c === undefined) return null; if (c === '\\') { buf += src.slice(i, i + 2); i += 2; continue; }
+      if (c === '`') { out.push(buf); return out; }
+      if (c === '$' && src[i + 1] === '{') { out.push(buf); buf = ''; let d = 1; i += 2;
+        while (d && i < src.length) { const ch = src[i];
+          if (ch === '`') { i++; let dd = 0; while (i < src.length && !(src[i] === '`' && dd === 0)) { if (src[i] === '\\') i++; else if (src[i] === '$' && src[i + 1] === '{') { dd++; i++; } else if (src[i] === '}' && dd) dd--; i++; } i++; continue; }
+          if (ch === "'" || ch === '"') { i++; while (i < src.length && src[i] !== ch) { if (src[i] === '\\') i++; i++; } i++; continue; }
+          if (ch === '{') d++; else if (ch === '}') d--; i++; }
+        continue; }
+      buf += c; i++; } };
+  for (const f of ['web/app.js', 'web/model.js']) { const src = fs.readFileSync(join(root, f), 'utf8'); let n = 0;
+    for (let i = src.indexOf('TX`'); i >= 0; i = src.indexOf('TX`', i + 3)) { const ps = parts(src, i + 3); if (!ps) continue; n++;
+      const k = ps.join('{}').replace(/\\(.)/g, '$1').replace(/\s+/g, ' ').trim(); if (!keys.has(k)) miss.push(f + ': ' + k.slice(0, 120)); }
+    assert.ok(n >= 5, 'premalo TX predložaka u ' + f); }
+  assert.deepEqual(miss, [], 'TX bez prijevoda:\n' + miss.join('\n')); }
+// zapis radnji asistenta (ispod odgovora) i nazivi razina zgrade izlaze bez hrvatskog
+{ const outL = execFileSync(process.execPath, ['--input-type=module', '-e', `
+  const { t } = await import(${JSON.stringify(join(root, 'web/i18n.js'))});
+  const L = ['⛏ iskop: dubina 4 m, okomite stranice, obujam 1,872.52 m³', '⛏ iskop: dubina 1.5 m, pokos 1:1,5, obujam 200 m³', '⛏ iskop uklonjen', '€ cijene upisane za 12 stavki (AI procjena)',
+    '✎ podaci projekta: investitor, lokacija, pocetak', '3D: dimenzije 10 × 8 m, etaža 2, visina etaže 2.9 m (6 stavki izvedbe preračunato)', '3D: boje fasada, krov',
+    '⚙ izvedba: Fasada → ETICS, EPS 15 cm; Stolarija: materijal → PVC (4 stavki)', '✎ ugovor izmijenjen (AI) – pregledaj karticu Ugovor', 'Main block, 2. etaža', 'Main block, prizemlje', ': etaža: 6', ': 3 dijela različitog tlocrta', 'JUGOISTOČNO PROČELJE'];
+  console.log(JSON.stringify(L.map((x) => [x, t(x)])));
+`], { env: { ...process.env, BIS_LANG: 'en' }, encoding: 'utf8' });
+  const bad = JSON.parse(outL.trim().split('\n').pop()).filter(([a, b]) => /[čćđšžČĆĐŠŽ]|\b(iskop|dubina|etaža|stavki|boje|izvedba|ugovor|prizemlje|dijela|PROČELJE)\b/.test(b));
+  assert.deepEqual(bad, [], 'zapis radnji ili razine na hrvatskom'); }
+
 // 4. povratak s engleskog na hrvatski za tekstove koje je upisao program
 { const { reverseOf } = await import('../web/i18n.js'); const back = await reverseOf('en');
   assert.equal(back('Haul-off of surplus material to a disposal site'), 'Odvoz viška materijala na deponiju'); assert.equal(back('LS'), 'paušal');

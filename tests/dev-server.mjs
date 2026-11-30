@@ -32,6 +32,7 @@ if (process.env.BIS_MOCK_AI) {
       if (process.env.BIS_MOCK_REZ === 'uvijek') { const k = (b.messages.length - 1) / 2; return J(fullTxt.slice(half + (k - 1) * 5, half + k * 5), 'max_tokens'); } // ni nastavci ne završavaju
       return J(fullTxt.slice(half));                                                  // nastavak od mjesta prekida
     }
+    if (/Prevedi nazive dijelova zgrade/.test(txt)) { const nz = JSON.parse((txt.match(/Nazivi: (\[.*\])/) || [0, '[]'])[1]); return J({ t: nz.map((n) => 'EN ' + n) }); } // prijevod naziva s nacrta
     if (/Ovo je popis stranica PDF-a/.test(txt)) return J({ tlocrt: 1, tlocrtKata: null, presjek: null, procelja: [2, 3, 4, 5], napomena: 'lažno' });
     if (/Vrati \{"okviri"/.test(txt)) return J({ okviri: Array.from({ length: nImg }, () => [0.1, 0.1, 0.9, 0.9]) });
     if (/Vrati \{"okvir"/.test(txt)) return J({ okvir: [0.1, 0.1, 0.9, 0.9] });

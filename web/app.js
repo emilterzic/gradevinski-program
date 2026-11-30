@@ -1,4 +1,4 @@
-// BIS program – v0.31
+// BIS program – v0.32
 // Nacrt (PDF + mjerenje) → stavke (AI prijedlog / ručno / izmjereno / potvrđeno) → troškovnik → ugovor, uz AI asistenta.
 import * as pdfjsLib from './lib/pdf.min.js';
 import * as MD from './model.js'; // model objekta, opcije izvedbe s okvirnim cijenama, količine, informativna statika
@@ -261,6 +261,7 @@ async function openProject(id) {
   try { localStorage.setItem('gp.last', P.id); } catch {}
   setSave(cap.db ? 'Spremljeno u oblak' : 'Spremljeno u ovom pregledniku');
   await loadPdfForProject();
+  relangNames(); // u pozadini
   if (P.mig !== mig0) { if (P.relink) { delete P.relink; if (P.buildLinked && P.model) applySlots(linkSlots()); if (P.modelSpec) aiReadLog({ ok: true, msg: 'migracija: ' + (P.chat[P.chat.length - 1]?.content || '').slice(0, 600), parts: P.modelSpec.parts.map((q) => ({ name: q.name, inset: q.inset, insetAi: q.insetAi })), sides: P.modelSpec.facades.map((f) => ({ n: f.name, side: f.side, ai: f.sideAi })), vols: MD.volsOf(P.model).map((v) => ({ fp: v.fp, ops: v.openings.length, bk: (v.balconies || []).length })) }); } touch(); }
   renderAll();
 }
@@ -275,6 +276,33 @@ async function relang(p) {
   if (p.contract && !p.contract.edited) p.contract = null;
   p.lang = LANG;
   return true;
+}
+// broj etaža za prikaz: na hrvatskom P, P+1, P+2…; u drugom jeziku „3 storeys” (P+2 tamo nitko ne čita)
+const etz = (n) => (LANG === 'hr' ? MD.etaze(n) : n <= 1 ? tx('1 etaža') : TX`${n} etaže`);
+// jezik tekstova koje AI piše za korisnika (nazivi dijelova i pročelja, napomene, opisi); same upute AI-ju ostaju na hrvatskom
+const AI_JEZIK = LANG === 'hr' ? 'Sve napomene i nazive piši na hrvatskom jeziku.' : 'Sve tekstove namijenjene korisniku (nazive dijelova zgrade i pročelja, napomene, opise) piši na ENGLESKOM jeziku; brojeve i mjere u metrima.';
+// Nazivi koje je AI pročitao s nacrta (dijelovi zgrade, pročelja) nisu u rječniku: kad se projekt otvori na drugom jeziku, AI ih
+// jednom prevede u pozadini (bez AI-ja ostaju kakvi jesu i pokušava se pri sljedećem otvaranju). P.aiLang = jezik tih naziva.
+const JEZ = { hr: ['hrvatskog', 'hrvatski'], en: ['engleskog', 'engleski'] };
+let namesBusy = false;
+async function relangNames() {
+  const p = P; if (!p || namesBusy || aiModelBusy) return;
+  const from = p.aiLang || 'hr'; if (from === LANG) return;
+  const sp = p.modelSpec; if (!sp && !p.modelBase) { p.aiLang = LANG; return; } // model iz primjera ili dimenzija: nazivi su tekst programa (rječnik)
+  const vols = [p.modelType === 'ai' ? p.model : null, p.modelBase].filter(Boolean).flatMap((m) => MD.volsOf(m));
+  const names = [...new Set([...(sp?.parts || []).map((q) => q.name), ...(sp?.facades || []).map((f) => f.name), ...vols.flatMap((v) => [v.name, ...(v.labels || [])])]
+    .filter((x) => typeof x === 'string' && /\p{L}{2}/u.test(x)))];
+  if (!names.length) { p.aiLang = LANG; return; }
+  if (!cap.sample) return;
+  namesBusy = true; let r = null;
+  try { r = await askJson(`Prevedi nazive dijelova zgrade i pročelja s nacrta s ${JEZ[from]?.[0] || from} na ${JEZ[LANG]?.[1] || LANG} jezik. Zadrži veličinu slova (naziv pisan velikim slovima ostaje velikim slovima), oznake i brojeve. Ako je naziv već na ${JEZ[LANG]?.[1] || LANG}m, vrati ga nepromijenjenog. Vrati {"t": [prijevodi istim redom]}.\nNazivi: ${JSON.stringify(names)}`, [], 'default'); }
+  catch (e) { console.warn('prijevod naziva', e); } finally { namesBusy = false; }
+  if (P !== p) return; // u međuvremenu je otvoren drugi projekt
+  const out = Array.isArray(r?.t) && r.t.length === names.length ? r.t : null; if (!out) return;
+  const M = new Map(names.map((n, i) => [n, typeof out[i] === 'string' && out[i].trim() ? out[i].trim().slice(0, 80) : n])), f = (x) => (typeof x === 'string' ? M.get(x) ?? x : x);
+  (sp?.parts || []).forEach((q) => { q.name = f(q.name); }); (sp?.facades || []).forEach((fc) => { fc.name = f(fc.name); });
+  vols.forEach((v) => { if (v.name) v.name = f(v.name); if (v.labels) v.labels = v.labels.map(f); });
+  p.aiLang = LANG; touch(false); if (view === '3d') { renderSide3d(); if (V) v3dBuild(); }
 }
 // Opisi stavki koje program sam slaže nose mjere („dubine 2 m”, „d=30 cm”): pri promjeni jedinica slažu se iznova (applySlots),
 // a ostali opisi programa (primjer, katalog) prelaze u američke jedinice; natrag u metričke se tekst korisnika i kataloga ne dira.
@@ -854,7 +882,7 @@ async function krovParse(text) {
   const unitOf = (u) => { u = String(u || '').toLowerCase(); if (US) { if (/cu(bic)?\.? ?y|^cy$|yd³|yard/.test(u)) return 'cu yd'; if (/sq(uare)?\.? ?f|^sf$|ft²/.test(u)) return 'sq ft'; if (/^(ft|lf|feet|foot|linear f)/.test(u)) return 'ft'; } return /m3|m³|kubi|cubic m/.test(u) ? 'm³' : /m2|m²|kvadrat/.test(u) ? 'm²' : /^h$|sat/.test(u) ? 'h' : /^m$|metar|metara|dužn/.test(u) ? 'm' : /pau/.test(u) ? 'paušal' : /sat/.test(u) ? 'sat' : 'kom'; };
   if (cap.sample) {
     try {
-      const Q = krovQ(), r = await askJson(`${TM().tko || 'Izvođač radova'} diktira stavke ponude. Iz teksta izdvoji stavke. Vrati {"stavke": [{"opis": puni stručni opis stavke na hrvatskom, "kolicina": broj ili null, "jedinica": "m²" | "m" | "kom" | "paušal" | "sat", "cijena": jedinična cijena u eurima ili null}]}.${isKrov() ? ` Ako količina nije rečena, a stavka se odnosi na cijelu krovnu plohu, stavi ${Q ? r2(Q.roofA) : 'null'}.` : ''} Ništa ne izmišljaj.\n\nTekst: ${text}`, [], 'default');
+      const Q = krovQ(), r = await askJson(`${TM().tko || 'Izvođač radova'} diktira stavke ponude. Iz teksta izdvoji stavke. Vrati {"stavke": [{"opis": puni stručni opis stavke ${LANG === 'hr' ? 'na hrvatskom' : 'na engleskom'}, "kolicina": broj ili null, "jedinica": "m²" | "m" | "kom" | "paušal" | "sat", "cijena": jedinična cijena u eurima ili null}]}.${isKrov() ? ` Ako količina nije rečena, a stavka se odnosi na cijelu krovnu plohu, stavi ${Q ? r2(Q.roofA) : 'null'}.` : ''} Ništa ne izmišljaj.\n\nTekst: ${text}`, [], 'default');
       const out = (Array.isArray(r.stavke) ? r.stavke : []).filter((q) => q && q.opis).map((q) => ({ desc: q.opis, unit: unitOf(q.jedinica), qty: +q.kolicina || 0, price: +q.cijena || 0 }));
       if (out.length) return out;
     } catch (e) { console.warn(e); }
@@ -1430,7 +1458,7 @@ function renderUgovorBase() {
     const go = () => { P.contract = { html: contractHtml(), edited: false, at: Date.now() }; touch(); renderUgovor(); toast('Ugovor generiran iz troškovnika.'); };
     P.contract.edited ? confirmModal('Generirati ponovno?', 'Tvoje ručne izmjene teksta ugovora bit će zamijenjene.', 'Generiraj', go) : go();
   };
-  $('#aiContract').onclick = () => { openChat(); sendChat(isTrade() ? 'Provjeri ugovor („' + TM().ugovor + '”) u ovom projektu: što nedostaje ili je rizično za izvođača i naručitelja prema hrvatskom pravu (rokovi, jamstvo, dodatni radovi, plaćanje)? Predloži konkretne izmjene članaka.' : 'Provjeri ugovor o građenju u ovom projektu: što nedostaje ili je rizično za izvođača i investitora prema hrvatskom pravu? Predloži konkretne izmjene članaka.'); };
+  $('#aiContract').onclick = () => { openChat(); sendChat(isTrade() ? 'Provjeri ugovor („' + TM().ugovor + '”) u ovom projektu: što nedostaje ili je rizično za izvođača i naručitelja prema hrvatskom pravu (rokovi, jamstvo, dodatni radovi, plaćanje)? Predloži konkretne izmjene članaka.' : 'Provjeri ugovor o građenju u ovom projektu: što nedostaje ili je rizično za izvođača i investitora prema hrvatskom pravu? Predloži konkretne izmjene članaka.', { show: tx('Provjeri ugovor: što nedostaje ili je rizično i koje izmjene članaka predlažeš?') }); };
   $('#expUg').onclick = () => saveFile(`Ugovor_${safeName(P.name)}.docx`, makeDocx(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Ugovor</title></head><body style="font-family:'Times New Roman';font-size:12pt">${P.contract.html}</body></html>`), DOCX_MIME);
   const doc = $('#ugDoc');
   doc.oninput = () => { P.contract.html = doc.innerHTML; if (!P.contract.edited) { P.contract.edited = true; } touch(false); };
@@ -1595,21 +1623,21 @@ const LEN_DIM = new Set(['W', 'D', 'storeyH', 'ov']); // mjere objekta koje su d
 function objektHtml() {
   const d = curDims(), T = typeOf(), Q = MD.quantities(P.model), sp = P.modelType === 'ai' && P.modelSpec ? P.modelSpec : null, PB = sp ? MD.partBoxes(sp) : [];
   const F = [['W', 'Širina (m)'], ['D', 'Dubina (m)'], ['floors', 'Broj etaža'], ['storeyH', 'Visina etaže (m)'], ['pitch', 'Nagib krova (°)'], ['ov', 'Prepust krova (m)']];
-  return `<details class="ogrp" data-g="objekt" ${openGrp.has('objekt') ? 'open' : ''}><summary><span class="gn">Objekt i dimenzije</span><span class="gv">${esc(T.n)}${P.model.resized ? ' (izmijenjeno)' : ''}</span><span class="gc">${fq(d.W)} × ${fq(d.D)} m · ${MD.etaze(d.floors)}</span></summary>
-    <div class="opts">${MD.TYPES.filter((t) => (!t.demo || hasDemo()) && (!t.ai || P.modelBase || P.modelSpec)).map((t) => `<button class="opt" data-ty="${t.id}" aria-pressed="${t.id === T.id}"><span class="on">${esc(t.n)}</span><span class="pr">${t.d ? MD.etaze(t.d.floors) : ''}</span><span class="nt">${t.d ? `${fq(t.d.W)} × ${fq(t.d.D)} m, etaža ${fq(t.d.storeyH)} m` : esc(t.note)}</span></button>`).join('')}
+  return `<details class="ogrp" data-g="objekt" ${openGrp.has('objekt') ? 'open' : ''}><summary><span class="gn">Objekt i dimenzije</span><span class="gv">${esc(tx(T.n))}${P.model.resized ? ' ' + tx('(izmijenjeno)') : ''}</span><span class="gc">${fq(d.W)} × ${fq(d.D)} m · ${etz(d.floors)}</span></summary>
+    <div class="opts">${MD.TYPES.filter((t) => (!t.demo || hasDemo()) && (!t.ai || P.modelBase || P.modelSpec)).map((t) => `<button class="opt" data-ty="${t.id}" aria-pressed="${t.id === T.id}"><span class="on">${esc(t.n)}</span><span class="pr">${t.d ? etz(t.d.floors) : ''}</span><span class="nt">${t.d ? `${fq(t.d.W)} × ${fq(t.d.D)} m, etaža ${fq(t.d.storeyH)} m` : esc(t.note)}</span></button>`).join('')}
       ${sp ? `<div class="dims">${[['W', 'Širina podnožja (m)'], ['D', 'Dubina podnožja (m)']].map(([k, l]) => `<label for="dm_${k}">${l}<input id="dm_${k}" data-dm="${k}" inputmode="decimal" value="${uLenIn(d[k])}"></label>`).join('')}</div>
         ${sp.parts.map((p, i) => `<div class="part" data-part="${i}"><b>${i + 1}. <input class="pn" data-pf="name" value="${esc(p.name)}" aria-label="Naziv dijela"></b>
           <div class="dims"><label>Broj etaža<input data-pf="floors" inputmode="numeric" value="${p.floors}"></label><label>Visine etaža (m)<input data-pf="heights" value="${esc(p.heights.map((h) => uLenIn(h)).join(' / '))}" title="Visina svake etaže odozdo prema gore, odvojeno kosom crtom. Jedan broj vrijedi za sve etaže."></label>
           ${i ? [['g', 'Uvlaka gore (m)'], ['d', 'Uvlaka desno (m)'], ['dl', 'Uvlaka dolje (m)'], ['l', 'Uvlaka lijevo (m)']].map(([k, l]) => `<label>${l}<input data-pf="in_${k}" inputmode="decimal" value="${esc(uLenIn(p.inset[k]))}"></label>`).join('') : ''}</div>
           ${(p.balconies || []).length ? '<p class="note" style="margin:8px 0 0">Balkoni: strana tlocrta i ograda; ispod početak, kraj i istak u metrima te etaže.</p>' : ''}
-          ${(p.balconies || []).map((b, j) => { const hz = b.side === 'gore' || b.side === 'dolje', sp = (hz ? PB[i]?.W : PB[i]?.D) || 1; return `<div class="balk" data-bal="${j}"><select data-bf="side" title="Strana dijela na tlocrtu">${MD.SIDES.map((sd) => `<option ${b.side === sd ? 'selected' : ''}>${sd}</option>`).join('')}</select><select data-bf="rail" title="Ograda">${[['staklo', 'staklena'], ['metal', 'metalna'], ['zid', 'zidana']].map(([k, l]) => `<option value="${k}" ${b.rail === k ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn small" data-bkdel="${i}:${j}" title="Ukloni balkon">×</button>
-            <input data-bf="a" inputmode="decimal" value="${esc(uLenIn(r2(b.x0 * sp)))}" title="Početak balkona u m, mjereno od ${hz ? 'lijevog' : 'gornjeg'} ruba dijela na tlocrtu"><input data-bf="b" inputmode="decimal" value="${esc(uLenIn(r2(b.x1 * sp)))}" title="Kraj balkona u m"><input data-bf="d" inputmode="decimal" value="${esc(uLenIn(b.d))}" title="Istak balkona u m"><input data-bf="fl" value="${(b.floors || []).join(', ')}" placeholder="sve etaže" title="Etaže dijela na kojima je balkon (1 = najdonja); prazno = sve"></div>`; }).join('')}
+          ${(p.balconies || []).map((b, j) => { const hz = b.side === 'gore' || b.side === 'dolje', sp = (hz ? PB[i]?.W : PB[i]?.D) || 1; return `<div class="balk" data-bal="${j}"><select data-bf="side" title="Strana dijela na tlocrtu">${MD.SIDES.map((sd) => `<option value="${sd}" ${b.side === sd ? 'selected' : ''}>${sd}</option>`).join('')}</select><select data-bf="rail" title="Ograda">${[['staklo', 'staklena'], ['metal', 'metalna'], ['zid', 'zidana']].map(([k, l]) => `<option value="${k}" ${b.rail === k ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn small" data-bkdel="${i}:${j}" title="Ukloni balkon">×</button>
+            <input data-bf="a" inputmode="decimal" value="${esc(uLenIn(r2(b.x0 * sp)))}" title="${hz ? 'Početak balkona, mjereno od lijevog ruba dijela na tlocrtu' : 'Početak balkona, mjereno od gornjeg ruba dijela na tlocrtu'}"><input data-bf="b" inputmode="decimal" value="${esc(uLenIn(r2(b.x1 * sp)))}" title="Kraj balkona"><input data-bf="d" inputmode="decimal" value="${esc(uLenIn(b.d))}" title="Istak balkona"><input data-bf="fl" value="${(b.floors || []).join(', ')}" placeholder="sve etaže" title="Etaže dijela na kojima je balkon (1 = najdonja); prazno = sve"></div>`; }).join('')}
           <button class="btn small" data-bkadd="${i}">+ Balkon</button>
           ${i ? `<button class="btn small" data-pdel="${i}">Ukloni ovaj dio</button>` : ''}</div>`).join('')}
         ${sp.parts.length < 4 ? '<button class="btn small" id="pAdd">+ Dodaj uvučeni gornji dio</button>' : ''}
-        ${sp.facades.length ? `<div class="part"><b>Pročelja s nacrta: na kojoj su strani tlocrta</b><div class="dims">${sp.facades.map((f, i) => `<label>${esc(String(f.name || 'Pročelje ' + (i + 1)).slice(0, 34))}<select data-fs="${i}">${MD.SIDES.map((sd) => `<option value="${sd}" ${f.side === sd ? 'selected' : ''}>${sd}</option>`).join('')}</select></label>`).join('')}</div></div>` : ''}`
+        ${sp.facades.length ? `<div class="part"><b>Pročelja s nacrta: na kojoj su strani tlocrta</b><div class="dims">${sp.facades.map((f, i) => `<label>${esc(String(f.name || TX`Pročelje ${i + 1}`).slice(0, 34))}<select data-fs="${i}">${MD.SIDES.map((sd) => `<option value="${sd}" ${f.side === sd ? 'selected' : ''}>${sd}</option>`).join('')}</select></label>`).join('')}</div></div>` : ''}`
       : `<div class="dims">${F.map(([k, l]) => `<label for="dm_${k}">${l}<input id="dm_${k}" data-dm="${k}" inputmode="decimal" value="${LEN_DIM.has(k) ? esc(uLenIn(d[k])) : fq(d[k])}" title="${MD.DIM_LIM[k].join(' – ')}${LEN_DIM.has(k) ? ' m' : ''}"></label>`).join('')}</div>`}
-      <p class="note">Ukupna visina ${fq(r2(MD.topOf(P.model)))} m, ${MD.etaze(d.floors)}. Tlocrt prizemlja ${fq(r2(Q.A))} m², sve etaže ${fq(r2(Q.slabVol / 0.2))} m².${sp ? ' Gore, desno, dolje i lijevo su strane slike tlocrta na nacrtu. Otvori se nakon svake promjene slažu iznova iz pročitanih pročelja.' : P.modelType === 'nacrt' || P.modelType === 'ai' ? ' Model iz nacrta se rasteže: prozori i vrata zadržavaju veličinu, etaže se dodaju ponavljanjem kata.' : ''}</p>
+      <p class="note">${TX`Ukupna visina ${fq(r2(MD.topOf(P.model)))} m, ${etz(d.floors)}. Tlocrt prizemlja ${fq(r2(Q.A))} m², sve etaže ${fq(r2(Q.slabVol / 0.2))} m².`}${sp ? ' <span>Gore, desno, dolje i lijevo su strane slike tlocrta na nacrtu. Otvori se nakon svake promjene slažu iznova iz pročitanih pročelja.</span>' : P.modelType === 'nacrt' || P.modelType === 'ai' ? ' <span>Model iz nacrta se rasteže: prozori i vrata zadržavaju veličinu, etaže se dodaju ponavljanjem kata.</span>' : ''}</p>
       <button class="btn primary" id="dmApply">Primijeni dimenzije</button>
       ${pdfDoc && !P.pdf?.demo ? '<button class="btn small ai" id="dmAiModel" title="AI pročita tlocrt, presjek i pročelja iz otvorenog dokumenta i složi model">AI: složi 3D model iz nacrta</button>' : ''}
       ${P.buildLinked ? '<button class="btn small ai" id="dmAi" title="Podovi, žbuke, izolacije i instalacije ne ovise o izvedbi, pa ih dimenzije ne mijenjaju same">AI: uskladi ostale stavke s dimenzijama</button>' : ''}</div></details>`;
@@ -1632,7 +1660,7 @@ function bindObjekt(side) {
   $$('[data-fs]', side).forEach((x) => x.onchange = apply);
   const am = $('#dmAiModel', side); if (am) am.onclick = () => aiBuildModel();
   $$('[data-dm]', side).forEach((i) => i.onkeydown = (e) => { if (e.key === 'Enter') apply(); });
-  const ai = $('#dmAi', side); if (ai) ai.onclick = () => { const c = curDims(), Q = MD.quantities(P.model); sendChat(`Dimenzije objekta su sada ${fq(c.W)} × ${fq(c.D)} m, ${c.floors} etaža (${MD.etaze(c.floors)}), visina etaže ${fq(c.storeyH)} m, tlocrt ${fq(r2(Q.A))} m², sve etaže ${fq(r2(Q.A * c.floors))} m². Stavke izvedbe (polje izvedba = true) su već preračunate, njih ne diraj. Pregledaj OSTALE stavke koje ovise o veličini objekta (podovi, estrih, žbuke, bojanje, izolacije, pregradni zidovi, podno grijanje, humus, nasip) i uskladi im količine s novim dimenzijama alatom promijeni_stavku, uz obrazloženje izračuna. Ne mijenjaj stavke sa statusom rucno, mjereno ili ok. Na kraju kratko reci što si promijenio.`, { complex: true }); };
+  const ai = $('#dmAi', side); if (ai) ai.onclick = () => { const c = curDims(), Q = MD.quantities(P.model); sendChat(`Dimenzije objekta su sada ${fq(c.W)} × ${fq(c.D)} m, ${c.floors} etaža (${MD.etaze(c.floors)}), visina etaže ${fq(c.storeyH)} m, tlocrt ${fq(r2(Q.A))} m², sve etaže ${fq(r2(Q.A * c.floors))} m². Stavke izvedbe (polje izvedba = true) su već preračunate, njih ne diraj. Pregledaj OSTALE stavke koje ovise o veličini objekta (podovi, estrih, žbuke, bojanje, izolacije, pregradni zidovi, podno grijanje, humus, nasip) i uskladi im količine s novim dimenzijama alatom promijeni_stavku, uz obrazloženje izračuna. Ne mijenjaj stavke sa statusom rucno, mjereno ili ok. Na kraju kratko reci što si promijenio.`, { complex: true, show: tx('Uskladi ostale stavke troškovnika s novim dimenzijama objekta.') }); };
 }
 function buildCost() { return P.items.filter((i) => i.slot).reduce((s, i) => s + (i.qty || 0) * (i.price || 0), 0); }
 const bkey = (b) => MD.BUILD_KEYS.map((k) => b[k]).join('|');
@@ -1663,8 +1691,8 @@ const COLOR_LBL = [['fasada', 'Fasada'], ['cokl', 'Podnožje'], ['krov', 'Krov']
 function stagePhaseIds(i) { const known = STAGES3D.flatMap((s) => s.ph); return i === STAGES3D.length - 1 ? STAGES3D[i].ph.concat(P.phases.map((p) => p.id).filter((id) => !known.includes(id))) : STAGES3D[i].ph; }
 function v3dViews() {
   const m = P.model, out = []; let last = '';
-  (m.labels || []).forEach((l, i) => { if (i < m.fp.length && l !== last) out.push([i, l.replace('Pročelje ', '')]); last = l; });
-  if (!out.length) m.fp.forEach((_, i) => out.push([i, 'Pročelje ' + (i + 1)]));
+  (m.labels || []).forEach((l, i) => { if (i < m.fp.length && l !== last) out.push([i, LANG === 'hr' ? l.replace('Pročelje ', '') : tx(l)]); last = l; });
+  if (!out.length) m.fp.forEach((_, i) => out.push([i, TX`Pročelje ${i + 1}`]));
   return out.concat([['persp', 'Perspektiva'], ['top', 'Odozgo']]);
 }
 async function render3D() {
@@ -1747,7 +1775,7 @@ async function askJson(prompt, images, tier, opt = {}) {
   const imgs = (images || []).slice(0, cap.maxImages || 4); // platforma prima najviše 4 slike po upitu
   for (let tryNo = 0; ; tryNo++) {
     try {
-      const r = await cap.sample(prompt + '\n\nOdgovori ISKLJUČIVO jednim JSON objektom, bez teksta prije ili poslije. JSON piši zbijeno: bez uvlaka, bez novih redova i bez suvišnih razmaka; brojeve zaokruži na najviše 3 decimale. Sve napomene piši na hrvatskom jeziku.', { ...(imgs.length ? { images: imgs } : {}), modelTier: tier || 'default', cache: false, ...(opt.noCont ? { noCont: true } : {}) });
+      const r = await cap.sample(prompt + '\n\nOdgovori ISKLJUČIVO jednim JSON objektom, bez teksta prije ili poslije. JSON piši zbijeno: bez uvlaka, bez novih redova i bez suvišnih razmaka; brojeve zaokruži na najviše 3 decimale. ' + AI_JEZIK, { ...(imgs.length ? { images: imgs } : {}), modelTier: tier || 'default', cache: false, ...(opt.noCont ? { noCont: true } : {}) });
       try { return jsonFrom(r.text || ''); }
       catch (e) {
         // nastavljeni odgovor: ako je AI umjesto nastavka napisao sve ispočetka, vrijedi zadnji dio; inače se upit ne ponavlja (bio bi opet predug)
@@ -1953,7 +1981,7 @@ async function aiBuildModel() {
     const base = MD.modelFromAi(spec);
     pushUndo();
     if (P.model?.colors) base.colors = P.model.colors;
-    P.modelSpec = spec; P.specManual = undefined; P.modelBase = undefined; P.modelType = 'ai'; P.modelDoc = P.docId; P.modelDims = undefined; P.model = base; MD.applyBuild(P.model, P.build);
+    P.modelSpec = spec; P.aiLang = LANG; P.specManual = undefined; P.modelBase = undefined; P.modelType = 'ai'; P.modelDoc = P.docId; P.modelDims = undefined; P.model = base; MD.applyBuild(P.model, P.build);
     // veća zgrada ili visoke etaže: zidana izvedba ne prolazi osnovna pravila, pa predlažem armirani beton i temeljnu ploču
     const nFl = MD.floorsAll(base), tall = nFl >= 4 || MD.quantities(base).hMax > 4;
     setBuild({ krovOblik: spec.roof, ...(tall && P.build.konstrukcija !== 'skelet' ? { konstrukcija: 'ab', temelji: 'ploca' } : {}) }, true);
@@ -2002,7 +2030,7 @@ function izvedbaHtml() {
       : `<p class="note">Troškovnik još nema stavke izvedbe (iskop, temelji, zidovi, krov, fasada, stolarija). Mogu ih izračunati iz 3D modela.</p><button class="btn primary" id="bLink">Dodaj stavke izvedbe u troškovnik</button>`}</div>
   <div class="ogrps">${objektHtml()}${['tlo', 'temelji', 'konstrukcija', 'krovOblik', 'pokrov', 'fasada', 'stolarija', 'staklo', 'klizna'].map(grp).join('')}</div>
   ${m.roof?.note ? `<div class="warnbar">${esc(m.roof.note)}</div>` : ''}
-  <div class="box stat lvl-${st.level}"><h3>Statika: ${st.level === 'ok' ? 'osnovna pravila zadovoljena' : nW + (nW === 1 ? ' upozorenje' : ' upozorenja')}</h3>
+  <div class="box stat lvl-${st.level}"><h3>${st.level === 'ok' ? 'Statika: osnovna pravila zadovoljena' : TX`Statika: ${nW} ${nW === 1 ? 'upozorenje' : 'upozorenja'}`}</h3>
     <label class="note" for="szSel">Potresno područje: a_g·S (karta potresnih područja RH, povratno razdoblje 475 g.)</label>
     <select id="szSel" class="btn"><option value="">nije odabrano</option>${MD.OPT.seizmika.opts.map((o) => `<option value="${o.id}" ${B.seizmika === o.id ? 'selected' : ''}>${esc(o.n)}</option>`).join('')}</select>
     <ul class="chk">${st.checks.map((c) => `<li class="${c.st}"><span class="ic" aria-hidden="true">${ICON[c.st]}</span><div><b>${esc(c.n)}</b>: ${esc(c.v)}<span>${esc(c.req)}</span></div></li>`).join('')}</ul>
@@ -2012,7 +2040,7 @@ function izvedbaHtml() {
 // popis etaža svih dijelova zgrade s visinskim položajem
 function bimStoreys() {
   const VV = MD.volsOf(P.model), out = [];
-  VV.forEach((v, vi) => { const L = MD.levelsOf(v), H = MD.storeyHeights(v), y0 = v.y0 || 0; L.forEach((l, k) => out.push({ v, vi, k, y0: y0 + l, y1: y0 + l + H[k], h: H[k], n: `${VV.length > 1 ? (v.name || 'Dio ' + (vi + 1)) + ', ' : ''}${!vi && !k ? 'prizemlje' : (k + 1) + '. etaža'}` })); });
+  VV.forEach((v, vi) => { const L = MD.levelsOf(v), H = MD.storeyHeights(v), y0 = v.y0 || 0; L.forEach((l, k) => out.push({ v, vi, k, y0: y0 + l, y1: y0 + l + H[k], h: H[k], n: `${VV.length > 1 ? (v.name || TX`Dio ${vi + 1}`) + ', ' : ''}${!vi && !k ? tx('prizemlje') : TX`${k + 1}. etaža`}` })); });
   return out;
 }
 function applyBim() {
@@ -2031,11 +2059,11 @@ function modelHtml() {
   const rows = S.map((s, i) => {
     const v = s.v, E = MD.edges(v), l0 = s.y0 - (v.y0 || 0), ops = v.openings.filter((o) => o.s >= l0 - 0.05 && o.s < l0 + s.h - 0.05), cnt = (t) => ops.filter((o) => o.t === t).length;
     const per = E.reduce((a, e) => a + e.L, 0), wall = per * s.h - ops.reduce((a, o) => a + o.w * o.h, 0), bk = (v.balconies || []).filter((b) => b.ys.some((y) => Math.abs(y - l0) < 0.05)).length;
-    const bits = [`zidovi ${fq(r2(wall))} m²`, `ploča ${fq(r2(ar(v)))} m²`, cnt('win') ? `prozora ${cnt('win')}` : '', cnt('door') ? `vrata ${cnt('door')}` : '', cnt('slide') ? `kliznih stijena ${cnt('slide')}` : '', bk ? `balkona ${bk}` : ''].filter(Boolean);
-    return `<button class="bimrow" data-st="${i}" aria-pressed="${bim.st === i}"><b>${esc(s.n)}</b><span>visina ${fq(r2(s.h))} m · ${bits.join(' · ')}</span></button>`;
+    const bits = [TX`visina ${fq(r2(s.h))} m`, TX`zidovi ${fq(r2(wall))} m²`, TX`ploča ${fq(r2(ar(v)))} m²`, cnt('win') ? TX`prozora ${cnt('win')}` : '', cnt('door') ? TX`vrata ${cnt('door')}` : '', cnt('slide') ? TX`kliznih stijena ${cnt('slide')}` : '', bk ? TX`balkona ${bk}` : ''].filter(Boolean);
+    return `<button class="bimrow" data-st="${i}" aria-pressed="${bim.st === i}"><b>${esc(s.n)}</b><span>${bits.join(' · ')}</span></button>`;
   }).join('');
   return `<div class="bimbox"><h4>Etaže</h4><p class="note">Klikni etažu da je izdvojiš: zgrada se prereže ispod stropa i vidiš raspored zidova i otvora.</p>
-    <button class="bimrow" data-st="" aria-pressed="${bim.st == null}"><b>Cijela zgrada</b><span>${S.length} etaža · visina ${fq(r2(MD.topOf(P.model)))} m</span></button>${rows}
+    <button class="bimrow" data-st="" aria-pressed="${bim.st == null}"><b>Cijela zgrada</b><span>${etz(S.length)} · ${TX`visina ${fq(r2(MD.topOf(P.model)))} m`}</span></button>${rows}
     <h4>Presjek</h4><div class="seg" id="bimAx">${[['', 'Bez'], ['x', 'Uzdužni'], ['z', 'Poprečni'], ['y', 'Vodoravni']].map(([k, n]) => `<button data-ax="${k}" aria-pressed="${(bim.axis || '') === k && bim.st == null}">${n}</button>`).join('')}</div>
     <input type="range" id="bimT" min="0" max="100" value="${Math.round(bim.t * 100)}" aria-label="Položaj presjeka" ${bim.axis && bim.st == null ? '' : 'disabled'}>
     <label class="chk"><input type="checkbox" id="bimX" ${bim.xray ? 'checked' : ''}> Prozirni prikaz (vidi se unutrašnjost)</label>
@@ -2071,12 +2099,12 @@ function elemAt(pt) {
 }
 function elemCard(pt) {
   const el = elemAt(pt); if (!el) return '';
-  const v = el.v, VV = MD.volsOf(P.model), where = `${VV.length > 1 ? esc(v.name || 'dio zgrade') + ', ' : ''}${v === VV[0] && !el.st ? 'prizemlje' : (el.st + 1) + '. etaža'}`, lab = esc(String(v.labels?.[el.e.i] || 'pročelje').toLowerCase());
+  const v = el.v, VV = MD.volsOf(P.model), where = `${VV.length > 1 ? esc(v.name || tx('dio zgrade')) + ', ' : ''}${v === VV[0] && !el.st ? tx('prizemlje') : TX`${el.st + 1}. etaža`}`, lab = esc(tx(String(v.labels?.[el.e.i] || 'pročelje')).toLowerCase());
   const row = (a, b) => `<tr><td>${a}</td><td class="n">${b}</td></tr>`; let t, r;
-  if (el.k === 'otvor') { const o = el.o; t = o.t === 'door' ? 'Vrata' : o.t === 'slide' ? 'Klizna stijena / izlog' : 'Prozor'; r = row('Mjere (š × v)', `${fq(o.w)} × ${fq(o.h)} m`) + row('Površina', `${fq(r2(o.w * o.h))} m²`) + (o.t === 'win' ? row('Parapet', `${fq(r2(o.s - MD.levelsOf(v)[el.st]))} m`) : '') + row('Izvedba', esc(MD.optOf('stolarija', P.build.stolarija).n)); }
-  else if (el.k === 'balkon') { const b = el.b; t = 'Balkon'; r = row('Mjere (š × istak)', `${fq(b.w)} × ${fq(b.d)} m`) + row('Površina', `${fq(r2(b.w * b.d))} m²`) + row('Ograda', b.rail === 'staklo' ? 'staklena' : b.rail === 'metal' ? 'metalna' : 'zidana') + row('Ponavlja se na etaža', String(b.ys.length)); }
-  else { t = 'Vanjski zid'; r = row('Duljina', `${fq(r2(el.e.L))} m`) + row('Visina etaže', `${fq(r2(el.h))} m`) + row('Površina (bruto)', `${fq(r2(el.e.L * el.h))} m²`) + row('Konstrukcija', esc(MD.optOf('konstrukcija', P.build.konstrukcija).n)) + row('Fasada', esc(MD.optOf('fasada', P.build.fasada).n)); }
-  return `<div class="elcard"><b>${t}</b> <span class="note">${where} · ${lab}</span><table>${r}</table></div>`;
+  if (el.k === 'otvor') { const o = el.o; t = tx(o.t === 'door' ? 'Vrata' : o.t === 'slide' ? 'Klizna stijena / izlog' : 'Prozor'); r = row('Mjere (š × v)', `${fq(o.w)} × ${fq(o.h)} m`) + row('Površina', `${fq(r2(o.w * o.h))} m²`) + (o.t === 'win' ? row('Parapet', `${fq(r2(o.s - MD.levelsOf(v)[el.st]))} m`) : '') + row('Izvedba', esc(MD.optOf('stolarija', P.build.stolarija).n)); }
+  else if (el.k === 'balkon') { const b = el.b; t = tx('Balkon'); r = row('Mjere (š × istak)', `${fq(b.w)} × ${fq(b.d)} m`) + row('Površina', `${fq(r2(b.w * b.d))} m²`) + row('Ograda', tx(b.rail === 'staklo' ? 'staklena' : b.rail === 'metal' ? 'metalna' : 'zidana')) + row('Ponavlja se na etaža', String(b.ys.length)); }
+  else { t = tx('Vanjski zid'); r = row('Duljina', `${fq(r2(el.e.L))} m`) + row('Visina etaže', `${fq(r2(el.h))} m`) + row('Površina (bruto)', `${fq(r2(el.e.L * el.h))} m²`) + row('Konstrukcija', esc(MD.optOf('konstrukcija', P.build.konstrukcija).n)) + row('Fasada', esc(MD.optOf('fasada', P.build.fasada).n)); }
+  return `<div class="elcard"><b>${t}</b> <span class="note"><span>${where}</span> · <span>${lab}</span></span><table>${r}</table></div>`;
 }
 function prikazHtml() {
   const m = P.model, C = m.colors;
@@ -2195,8 +2223,8 @@ function renderChat() {
   $$('#chips [data-c]').forEach((b) => b.onclick = () => {
     const c = CHIPS[b.dataset.c];
     if (c.run) return c.run();
-    if (c.send) return sendChat(c.send);
-    const ta = $('#chatInput'); ta.value = c.fill; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    if (c.send) return sendChat(c.send, { show: tx(c.send) !== c.send ? tx(c.send) : tx(c.t) });
+    const ta = $('#chatInput'); ta.value = tx(c.fill); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
   });
   $('#undoAi').disabled = !undoStack.length;
 }
@@ -2224,7 +2252,7 @@ function aiTools() {
     { name: 'dodaj_stavke', description: 'Dodaj jednu ili više stavki u troškovnik. Svaka stavka postaje AI prijedlog.', inputSchema: { type: 'object', properties: { stavke: { type: 'array', items: { type: 'object', properties: { grupa: { type: 'string', description: 'id grupe, npr. g04' }, opis: { type: 'string' }, jed: { type: 'string', description: 'm, m², m³, kom, kg, kompl, paušal' }, kolicina: { type: 'number' }, cijena: { type: 'number', description: 'neobavezno, EUR bez PDV-a' }, faza: { type: 'string' }, obrazlozenje: { type: 'string' } }, required: ['grupa', 'opis', 'jed', 'kolicina', 'obrazlozenje'] } } }, required: ['stavke'] },
       execute: ({ stavke }) => { const ids = []; for (const s of stavke || []) { const g = GROUPS.some((x) => x.id === s.grupa) ? s.grupa : 'g14'; const it = { id: uid(), group: g, desc: s.opis, unit: s.jed || 'kom', qty: Number(s.kolicina) || 0, price: s.cijena ?? null, priceSrc: s.cijena != null ? 'ai' : null, phase: P.phases.some((p) => p.id === s.faza) ? s.faza : groupOf(g).ph, status: 'ai', qtyMode: 'manual', basis: s.obrazlozenje || '' }; P.items.push(it); ids.push(it.id); aiLog.push('+ ' + it.desc.slice(0, 60) + ': ' + fq(it.qty) + ' ' + it.unit); } touch(); return { dodano: ids.length, ids }; } },
     { name: 'promijeni_stavku', description: 'Promijeni postojeću stavku po id-u. Pošalji samo polja koja mijenjaš.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, opis: { type: 'string' }, jed: { type: 'string' }, kolicina: { type: 'number' }, cijena: { type: 'number' }, faza: { type: 'string' }, grupa: { type: 'string' }, obrazlozenje: { type: 'string' } }, required: ['id'] },
-      execute: (a) => { const it = findItem(a.id); if (!it) throw new Error('Nema stavke s tim id-em'); const ch = []; if (a.opis) { it.desc = a.opis; ch.push('opis'); } if (a.jed) { it.unit = a.jed; ch.push('jedinica'); } if (a.kolicina != null) { it.qty = Number(a.kolicina); it.qtyMode = 'manual'; it.status = 'ai'; ch.push('količina ' + fq(it.qty)); } if (a.cijena != null) { it.price = Number(a.cijena); it.priceSrc = 'ai'; ch.push('cijena ' + fp(it.price)); } if (a.faza && P.phases.some((p) => p.id === a.faza)) { it.phase = a.faza; ch.push('faza'); } if (a.grupa && GROUPS.some((g) => g.id === a.grupa)) { it.group = a.grupa; ch.push('grupa'); } if (a.obrazlozenje) it.basis = a.obrazlozenje; aiLog.push('~ ' + it.desc.slice(0, 50) + ': ' + ch.join(', ')); touch(); return { ok: true }; } },
+      execute: (a) => { const it = findItem(a.id); if (!it) throw new Error('Nema stavke s tim id-em'); const ch = []; if (a.opis) { it.desc = a.opis; ch.push(tx('opis')); } if (a.jed) { it.unit = a.jed; ch.push(tx('jedinica')); } if (a.kolicina != null) { it.qty = Number(a.kolicina); it.qtyMode = 'manual'; it.status = 'ai'; ch.push(tx('količina') + ' ' + fq(it.qty)); } if (a.cijena != null) { it.price = Number(a.cijena); it.priceSrc = 'ai'; ch.push(tx('cijena') + ' ' + fp(it.price)); } if (a.faza && P.phases.some((p) => p.id === a.faza)) { it.phase = a.faza; ch.push(tx('faza')); } if (a.grupa && GROUPS.some((g) => g.id === a.grupa)) { it.group = a.grupa; ch.push(tx('grupa')); } if (a.obrazlozenje) it.basis = a.obrazlozenje; aiLog.push('~ ' + it.desc.slice(0, 50) + ': ' + ch.join(', ')); touch(); return { ok: true }; } },
     { name: 'obrisi_stavke', description: 'Obriši stavke po id-u (samo kad korisnik to jasno traži).', inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } } }, required: ['ids'] },
       execute: ({ ids }) => { const del = P.items.filter((i) => ids.includes(i.id)); P.items = P.items.filter((i) => !ids.includes(i.id)); del.forEach((d) => aiLog.push('− ' + d.desc.slice(0, 60))); touch(); return { obrisano: del.length }; } },
     { name: 'upisi_cijene', description: 'Upiši jedinične cijene (EUR bez PDV-a) za više stavki odjednom. Označene su kao AI procjena.', inputSchema: { type: 'object', properties: { cijene: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, cijena: { type: 'number' } }, required: ['id', 'cijena'] } } }, required: ['cijene'] },
@@ -2239,7 +2267,7 @@ function aiTools() {
     { name: 'model_3d', description: 'Promijeni 3D prikaz objekta: boje (hex, npr. #d9d8d4) za fasada, cokl, krov, stolarija, limarija, teren; ili vrsta objekta (tip: ' + MD.TYPES.map((t) => t.id + ' = ' + t.n).join(', ') + ') i dimenzije (sirina, dubina, etaze, visinaEtaze, nagib, prepust). Dimenzije vrijede i za model iz nacrta; stavke izvedbe u troškovniku se preračunaju.', inputSchema: { type: 'object', properties: { tip: { type: 'string' }, boje: { type: 'object', properties: { fasada: { type: 'string' }, cokl: { type: 'string' }, krov: { type: 'string' }, stolarija: { type: 'string' }, limarija: { type: 'string' }, teren: { type: 'string' } } }, dimenzije: { type: 'object', properties: { sirina: { type: 'number' }, dubina: { type: 'number' }, etaze: { type: 'number' }, visinaEtaze: { type: 'number' }, nagib: { type: 'number' }, prepust: { type: 'number' } } } } },
       execute: async (a = {}) => { ensureModel();
         if (a.tip && MD.TYPES.some((t) => t.id === a.tip && (!t.demo || hasDemo()) && (!t.ai || P.modelBase || P.modelSpec))) { setObjekt(a.tip); undoStack.pop(); aiLog.push('3D: vrsta objekta ' + typeOf().n); }
-        if (a.dimenzije) { const d = a.dimenzije, nd = { W: d.sirina, D: d.dubina, floors: d.etaze, storeyH: d.visinaEtaze, pitch: d.nagib, ov: d.prepust }; Object.keys(nd).forEach((k) => nd[k] == null && delete nd[k]); const n = setObjekt(null, nd); undoStack.pop(); aiLog.push('3D: dimenzije ' + JSON.stringify(curDims()) + (n ? ` (${n} stavki izvedbe preračunato)` : '')); }
+        if (a.dimenzije) { const d = a.dimenzije, nd = { W: d.sirina, D: d.dubina, floors: d.etaze, storeyH: d.visinaEtaze, pitch: d.nagib, ov: d.prepust }; Object.keys(nd).forEach((k) => nd[k] == null && delete nd[k]); const n = setObjekt(null, nd); undoStack.pop(); { const c = curDims(); aiLog.push(`3D: dimenzije ${fq(c.W)} × ${fq(c.D)} m, etaža ${c.floors}, visina etaže ${fq(c.storeyH)} m` + (n ? ` (${n} stavki izvedbe preračunato)` : '')); } }
         if (a.boje && P.model) { Object.entries(a.boje).forEach(([k, v]) => { if (/^#[0-9a-f]{6}$/i.test(v)) P.model.colors[k] = v; }); aiLog.push('3D: boje ' + Object.keys(a.boje).join(', ')); }
         touch(); if (V && P.model) { if (V.model !== P.model) v3dBuild(); else V.setColors({}); if (view === '3d') renderSide3d(); } return P.model ? { ok: true, tip: P.modelType, dimenzije: curDims(), boje: P.model.colors } : { greska: '3D model još ne postoji: pošalji tip ili dimenzije, ili neka korisnik pokrene „AI: složi 3D model iz nacrta”.' }; } },
     { name: 'iskop', description: 'Zemljani radovi: građevinska jama ispod objekta. dubina u metrima (npr. 1.73, točno kako je korisnik rekao); radniProstor = širina radnog prostora oko objekta u m; pokos = vodoravni pomak stranice po metru dubine (0 = okomito, 0.5 = 2:1, 1 = 1:1, 1.5 = 1:1,5); sljunak = debljina šljunčanog nasipa na dnu u m (0 = bez); zatrpavanje i drenaza true/false; ukloni: true briše jamu. Bez polja vraća trenutno stanje. Mijenja 3D prikaz jame i stavke iskopa, odvoza, nasipa, zatrpavanja i drenaže. Dubinu nikad ne pretpostavljaj: ako je korisnik nije rekao, pitaj.', inputSchema: { type: 'object', properties: { dubina: { type: 'number' }, radniProstor: { type: 'number' }, pokos: { type: 'number' }, sljunak: { type: 'number' }, zatrpavanje: { type: 'boolean' }, drenaza: { type: 'boolean' }, ukloni: { type: 'boolean' } } },
@@ -2266,16 +2294,18 @@ let busy = false, abortCtl = null;
 async function sendChat(text, opts = {}) {
   text = (text || '').trim();
   if (!text || busy) return;
-  if (!cap.sample) { addMsg('user', text); addMsg('sys', WEB ? 'AI asistent na ovoj adresi još nije uključen. Sve možeš napraviti i ručno.' : 'AI asistent ovdje nije dostupan (otvori program na claude.ai i dopusti mu korištenje Claudea). Sve možeš napraviti i ručno.'); return; }
+  // pripremljene upute programa (gumbi) su na hrvatskom: u drugom jeziku u razgovoru se vidi kratak opis (show), a AI dobiva cijelu uputu (ask)
+  const show = LANG !== 'hr' && opts.show ? opts.show : text;
+  if (!cap.sample) { addMsg('user', show); addMsg('sys', WEB ? 'AI asistent na ovoj adresi još nije uključen. Sve možeš napraviti i ručno.' : 'AI asistent ovdje nije dostupan (otvori program na claude.ai i dopusti mu korištenje Claudea). Sve možeš napraviti i ručno.'); return; }
   openChat();
-  P.chat.push({ role: 'user', content: text + (opts.imageNote ? '\n[' + opts.imageNote + ']' : '') });
+  P.chat.push({ role: 'user', content: show + (opts.imageNote ? '\n[' + opts.imageNote + ']' : ''), ...(show !== text ? { ask: text } : {}) });
   const reply = { role: 'assistant', content: '…', log: [] };
   P.chat.push(reply); renderChat();
   pushUndo();
   busy = true; aiLog = []; $('#sendBtn').disabled = true; $('#aiState').textContent = 'radi…';
   const hist = P.chat.slice(0, -1).filter((m) => m.role === 'user' || m.role === 'assistant').slice(-14);
   const msgs = [{ role: 'user', content: systemPrompt() + '\n\n(Kontekst sustava. Odgovori „U redu.”)' }, { role: 'assistant', content: 'U redu.' }];
-  for (const m of hist) { const last = msgs[msgs.length - 1]; const c = m.content + (m.log?.length ? '\n[Napravljeno: ' + m.log.join('; ') + ']' : ''); if (last.role === m.role) last.content += '\n' + c; else msgs.push({ role: m.role, content: c }); }
+  for (const m of hist) { const last = msgs[msgs.length - 1]; const c = (m.ask || m.content) + (m.log?.length ? '\n[Napravljeno: ' + m.log.join('; ') + ']' : ''); if (last.role === m.role) last.content += '\n' + c; else msgs.push({ role: m.role, content: c }); }
   if (msgs[msgs.length - 1].role !== 'user') msgs.push({ role: 'user', content: text });
   abortCtl = new AbortController();
   const o = { tools: aiTools(), signal: abortCtl.signal, cache: false, onText: ({ text: tx }) => { reply.content = tx || '…'; const el = $(`#msgs [data-i="${P.chat.indexOf(reply)}"]`); if (el) { el.firstChild ? (el.firstChild.textContent = reply.content) : (el.textContent = reply.content); $('#msgs').scrollTop = 1e9; } } };
@@ -2289,7 +2319,7 @@ async function sendChat(text, opts = {}) {
     else if (e?.code === 'rate_limited') reply.content = 'Previše zahtjeva u kratkom vremenu. Pokušaj za minutu.';
     else reply.content = (e?.text ? e.text + '\n\n' : '') + 'Došlo je do greške: ' + (e?.message || e);
   }
-  reply.log = aiLog.slice();
+  reply.log = aiLog.map((x) => tx(x)); // zapis radnji ide na jeziku sučelja (izvorni tekst je hrvatski)
   if (!aiLog.length) undoStack.pop();
   busy = false; $('#sendBtn').disabled = false; $('#aiState').textContent = '';
   touch(); renderChat();
@@ -2303,7 +2333,7 @@ async function aiFromPage() {
   if (cap.imagesOk) { try { images = [await pageImageBlob(curPage)]; } catch (e) { console.warn(e); } }
   const prompt = `Pročitaj nacrt na stranici ${curPage} („${inf.title}”, mjerilo ${inf.ratio ? '1:' + inf.ratio : 'nepoznato'}). ${images ? 'Slika stranice je priložena.' : ''} Tekst sa stranice dobiješ alatom tekst_nacrta, a ostale stranice (presjek sa slojevima, druge etaže) alatom popis_nacrta i tekst_nacrta.
 Prvo pogledaj popis_stavki da ne dupliciraš postojeće. Zatim dodaj nove stavke (od iskopa do fasade) koje se mogu izračunati s ovog nacrta, s količinom i obrazloženjem izračuna. Ako postojeća AI stavka ima bolju količinu iz ovog nacrta, ispravi je. Na kraju u 3–4 rečenice reci što si dodao i što korisnik treba izmjeriti ručno.`;
-  await sendChat(prompt, { images, imageNote: images ? 'priložena slika stranice ' + curPage : '', complex: true });
+  await sendChat(prompt, { images, imageNote: images ? TX`priložena slika stranice ${curPage}` : '', complex: true, show: TX`Pročitaj nacrt na stranici ${curPage} i predloži stavke s količinama.` });
 }
 function setupChat() {
   const ta = $('#chatInput');
@@ -2442,7 +2472,7 @@ async function onJsonFile(file) {
 // Kad program ne radi unutar claude.ai, a poslužitelj poznaje prijavljenog korisnika (/api/me), podaci se spremaju
 // po korisniku na poslužitelj. Sučelje je isto kao cap.db/cap.assets/cap.dl/cap.dict pa ostatak programa ne zna razliku.
 let WEB = null;
-const APP_V = '0.31'; // ista vrijednost kao APP_V u server/worker.js
+const APP_V = '0.32'; // ista vrijednost kao APP_V u server/worker.js
 // Otvorena kartica ne smije ostati na staroj inačici: kad poslužitelj javi noviju, program spremi rad i sam se osvježi.
 // Isto tako, ako je AI u međuvremenu uključen na poslužitelju, uključuje se i ovdje bez ponovne prijave.
 let webChecking = false;

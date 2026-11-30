@@ -16,7 +16,7 @@ export const LOCALE = LOCALES[LANG];
 export function setLang(l) { if (!LANGS[l] || l === LANG) return; try { G.localStorage.setItem('gp.lang', l); } catch { /* bez spremanja */ } const u = new URL(G.location.href); u.searchParams.delete('lang'); G.location.replace(u.href); }
 
 const NUM = /\d+(?:[.,]\d+)*/g;
-const PREF = /^((?:[ⓘ●+↶✓✔⚠★•→←▸▾✕×]\s+)+)(.+)$/u;
+const PREF = /^((?:[ⓘ●+↶✓✔⚠★•→←▸▾✕×⛏⚙✎~−€]\s+)+)(.+)$/u; // znakovi ispred teksta (i znakovi zapisa radnji asistenta)
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
 // broj zapisan na hrvatski način u izvornom tekstu („0,30”, „1.234,56”) u jeziku s decimalnom točkom
 const numOut = (x) => (LANG === 'hr' ? x : /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(x) ? x.replace(/[.,]/g, (c) => (c === '.' ? ',' : '.')) : /^\d+,\d{1,2}$/.test(x) ? x.replace(',', '.') : x);
