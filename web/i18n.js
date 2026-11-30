@@ -92,8 +92,55 @@ export function trHtml(html) {
   if (full) { const d = new G.DOMParser().parseFromString(html, 'text/html'); root = d.body; back = () => '<!DOCTYPE html>' + d.documentElement.outerHTML; const ti = d.querySelector('title'); if (ti) ti.textContent = t(ti.textContent); }
   else { const tpl = G.document.createElement('template'); tpl.innerHTML = html; root = tpl.content; back = () => tpl.innerHTML; }
   const w = G.document.createTreeWalker(root, 4);
-  for (let n = w.nextNode(); n; n = w.nextNode()) { const v = n.nodeValue; if (v && /\p{L}/u.test(v)) { const r = t(v); if (r !== v) n.nodeValue = r; } }
+  for (let n = w.nextNode(); n; n = w.nextNode()) { const v = n.nodeValue; if (v && /\p{L}/u.test(v)) { const r = uText(t(v)); if (r !== v) n.nodeValue = r; } }
   return back();
+}
+
+/* ---------- jedinice ---------- */
+// Podaci u projektu su uvijek metrički. Američke jedinice (stope i inči, kvadratne stope, kubični jardi) su samo prikaz i upis:
+// biraju se uz jezik koji nije hrvatski (izbornik gore, gp.units = 'us'). Sve pretvorbe idu kroz ove funkcije.
+const fromEnvU = (() => { try { return G.process && G.process.env ? G.process.env.BIS_UNITS : null; } catch { return null; } })();
+export const US = LANG !== 'hr' && (fromEnvU || ls('gp.units')) === 'us';
+export function setUnits(u) { try { G.localStorage.setItem('gp.units', u === 'us' ? 'us' : 'si'); } catch { /* bez spremanja */ } G.location.reload(); }
+const FT = 0.3048, IN = 0.0254;
+const UF = { m: 1 / FT, 'm²': 1 / (FT * FT), 'm³': 1 / (0.9144 ** 3), cm: 1 / 2.54 };   // metrička jedinica → množitelj
+const UL = { m: 'ft', 'm²': 'sq ft', 'm³': 'cu yd', cm: 'in' };                          // metrička jedinica → natpis
+const ULB = { ft: 'm', lf: 'm', feet: 'm', 'sq ft': 'm²', sf: 'm²', sqft: 'm²', 'ft²': 'm²', 'cu yd': 'm³', cy: 'm³', 'yd³': 'm³', cuyd: 'm³', in: 'cm' };
+const nfu = (d) => new Intl.NumberFormat(LOCALE, { maximumFractionDigits: d });
+const numIn = (x) => parseFloat(String(x).replace(/,(?=\d{3})/g, '').replace(',', '.'));
+export const uFac = (u) => (US && UF[u]) || 1;                 // 1 metrička jedinica = uFac prikazanih
+export const uUnit = (u) => (US && UL[u]) || u;                // natpis jedinice za prikaz
+export const uUnitRd = (s) => (US && ULB[String(s).trim().toLowerCase()]) || s;  // upisani natpis → metrička jedinica
+// duljina u stopama i inčima, na cijeli inč: 1,73 m → 5' 8"
+export function ftin(m) { const neg = m < 0, t = Math.round(Math.abs(m) / IN), f = Math.floor(t / 12), i = t % 12; return (neg ? '−' : '') + (f ? f + "'" + (i ? ' ' + i + '"' : '') : i + '"'); }
+// upisana duljina → metri. Na američkim jedinicama broj bez oznake su stope: 5' 8", 5 ft 8 in, 68", 68 in, 5.5; oznaka m ili cm uvijek vrijedi.
+export function rdLen(str) {
+  const s = String(str ?? '').trim().toLowerCase().replace(/[“”″]/g, '"').replace(/[‘’′]/g, "'"); if (!s) return null;
+  let m;
+  if ((m = s.match(/^(-?[\d.,]+)\s*(m|cm|mm)$/))) { const v = numIn(m[1]); return isFinite(v) ? v * (m[2] === 'm' ? 1 : m[2] === 'cm' ? 0.01 : 0.001) : null; }
+  if (!US) { const v = numIn(s); return /^-?[\d.,]+$/.test(s) && isFinite(v) ? v : null; }
+  if ((m = s.match(/^([\d.,]+)\s*(?:'|ft|feet|foot)\s*(?:([\d.,]+)\s*(?:"|in|inch|inches)?)?$/))) return numIn(m[1]) * FT + (m[2] ? numIn(m[2]) * IN : 0);
+  if ((m = s.match(/^([\d.,]+)\s*(?:"|in|inch|inches)$/))) return numIn(m[1]) * IN;
+  if ((m = s.match(/^([\d.,]+)$/))) return numIn(m[1]) * FT;
+  return null;
+}
+// Tekst s metričkim mjerama → američke jedinice (na metričkim jedinicama ne mijenja ništa). Radi nad gotovim tekstom, pa pokriva
+// sve natpise, poruke i obrazloženja: „112.43 m³” → „147.1 cu yd”, „10 × 8 m” → „32' 10" × 26' 3"”, „d=30 cm” → „d=11.8 in”, „8.5 €/m³”.
+const N = '(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)', NN = '(?:' + N.slice(1), SEP = '\\s*[×/–]\\s*';
+const R_PRICE = new RegExp(N + '(\\s*€\\s*/\\s*)(m³|m²|m)(?![\\w²³])', 'g'), R_MULTI = new RegExp(N + '((?:' + SEP + NN + ')+)(\\s*)(cm|m)(?![\\w²³/])', 'g'),
+  R_ONE = new RegExp(N + '(\\s*)(m³|m²|cm|m)(?![\\w²³/])', 'g'), R_PAR = /\((m³|m²|cm|m)\)/g, R_NUM = new RegExp(N, 'g');
+const one = (v, u) => (u === 'm' ? ftin(v) : u === 'cm' ? nfu(1).format(v * UF.cm) + ' in' : u === 'm²' ? nfu(v * UF['m²'] >= 100 ? 0 : 1).format(v * UF['m²']) + ' sq ft' : nfu(v * UF['m³'] >= 100 ? 0 : 1).format(v * UF['m³']) + ' cu yd');
+export function uText(s) {
+  if (!US || typeof s !== 'string' || !/m|cm/.test(s)) return s;
+  const k = s.trim(); if (UL[k]) return s.replace(k, UL[k]);
+  return uWords(s)
+    .replace(R_PRICE, (_, n, mid, u) => nfu(2).format(numIn(n) / UF[u]) + ' €/' + UL[u])
+    .replace(R_MULTI, (all, n1, rest, sp, u) => (u === 'cm' ? (n1 + rest).replace(R_NUM, (x) => nfu(1).format(numIn(x) * UF.cm)) + ' in' : (n1 + rest).replace(R_NUM, (x) => ftin(numIn(x)))))
+    .replace(R_ONE, (_, n, sp, u) => one(numIn(n), u))
+    .replace(R_PAR, (_, u) => '(' + UL[u] + ')');
+}
+// primjeri u natpisima polja („180 cubic meters at 9 euros”): jedinica u primjeru prati odabir
+function uWords(s) { return s.replace(/\bcubic meters\b/g, 'cubic yards').replace(/\bsquare meters\b/g, 'square feet');
 }
 
 /* ---------- prevođenje onoga što je na ekranu ---------- */
@@ -102,10 +149,11 @@ const done = new WeakMap(); // tekstni čvor → zadnja upisana vrijednost (da s
 const skip = (el) => !el || !!(el.closest && el.closest('script, style, textarea, [translate="no"], [contenteditable="true"]'));
 function trText(n) {
   const v = n.nodeValue; if (!v || done.get(n) === v || !/\p{L}/u.test(v) || skip(n.parentElement)) return;
-  const r = t(v); if (r !== v) n.nodeValue = r; done.set(n, n.nodeValue);
+  let r = t(v); if (US && !(n.parentElement.closest && n.parentElement.closest('.msg.user, [data-nounit]'))) r = uText(r);
+  if (r !== v) n.nodeValue = r; done.set(n, n.nodeValue);
 }
 function trAttrs(el) {
-  for (const a of ATTR) { const v = el.getAttribute(a); if (v && el['__i18n_' + a] !== v) { const r = t(v); if (r !== v) el.setAttribute(a, r); el['__i18n_' + a] = el.getAttribute(a); } }
+  for (const a of ATTR) { const v = el.getAttribute(a); if (v && el['__i18n_' + a] !== v) { const r = uText(t(v)); if (r !== v) el.setAttribute(a, r); el['__i18n_' + a] = el.getAttribute(a); } }
   if (el.tagName === 'INPUT' && /^(button|submit)$/.test(el.type) && el.value) { const r = t(el.value); if (r !== el.value) el.value = r; }
 }
 function trTree(root) {
@@ -118,7 +166,7 @@ function trTree(root) {
 export function watchDom() {
   if (!G.document) return;
   G.document.documentElement.lang = LANG;
-  if (!D) return;
+  if (!D && !US) return;
   if (G.document.title) G.document.title = t(G.document.title);
   trTree(G.document.body);
   new G.MutationObserver((muts) => {

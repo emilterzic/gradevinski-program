@@ -1,8 +1,8 @@
-// BIS program – v0.30
+// BIS program – v0.31
 // Nacrt (PDF + mjerenje) → stavke (AI prijedlog / ručno / izmjereno / potvrđeno) → troškovnik → ugovor, uz AI asistenta.
 import * as pdfjsLib from './lib/pdf.min.js';
 import * as MD from './model.js'; // model objekta, opcije izvedbe s okvirnim cijenama, količine, informativna statika
-import { LANG, LANGS, LOCALE, setLang, t as tx, T as TX, trHtml, reverseOf, watchDom, miss as i18nMiss } from './i18n.js'; // jezik sučelja (hrvatski je izvorni)
+import { LANG, LANGS, LOCALE, setLang, t as tx, T as TX, trHtml, reverseOf, watchDom, miss as i18nMiss, US, setUnits, uFac, uUnit, uUnitRd, ftin, rdLen, uText } from './i18n.js'; // jezik sučelja (hrvatski je izvorni)
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./lib/pdf.worker.min.js', import.meta.url).href;
 
 let DEMO_PDF_URL = '/_blob/bae2a8cc1f83b4982451d63eb012771a'; // na web inačici: /demo/nacrti.pdf (ako je datoteka postavljena)
@@ -76,6 +76,14 @@ const fp = (n) => (n === null || n === undefined || n === '' || isNaN(n)) ? '' :
 const BROJ = { nula: 0, jedan: 1, jedna: 1, jedno: 1, dva: 2, dvije: 2, dvi: 2, tri: 3, četiri: 4, cetiri: 4, pet: 5, šest: 6, sest: 6, sedam: 7, osam: 8, devet: 9, deset: 10, jedanaest: 11, dvanaest: 12, trinaest: 13, četrnaest: 14, cetrnaest: 14, petnaest: 15, šesnaest: 16, sesnaest: 16, sedamnaest: 17, osamnaest: 18, devetnaest: 19, dvadeset: 20, trideset: 30, četrdeset: 40, cetrdeset: 40, pedeset: 50, šezdeset: 60, sezdeset: 60, sedamdeset: 70, osamdeset: 80, devedeset: 90,
   zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }; // i engleski brojevi (govor na engleskom sučelju)
 function parseDubina(txt) {
+  if (US) { // riječi u brojke, pa duljina u stopama i inčima; metrički upis s oznakom m ili cm i dalje vrijedi
+    const w = String(txt ?? '').toLowerCase().replace(/[“”″]/g, '"').replace(/[‘’′]/g, "'").replace(/-/g, ' ').replace(/\b(the|depth|is|of|excavation|deep|about|a|an)\b/g, ' ').replace(/[.,;:!?]+(\s|$)/g, ' ').split(/\s+/).filter(Boolean), o = [];
+    if (w.some((x) => /^(or|to|between)$/.test(x))) return null;
+    for (let i = 0; i < w.length; i++) { const v = BROJ[w[i]]; if (v === undefined) { if (w[i] !== 'and') o.push(w[i]); continue; } let n = v; if (v >= 20 && BROJ[w[i + 1]] > 0 && BROJ[w[i + 1]] < 10) n += BROJ[w[++i]]; o.push(String(n)); }
+    let s = o.join(' ').replace(/(\d) half (ft|feet|foot)/, (_, a) => a + '.5 ft').replace(/^half (ft|feet|foot)$/, '0.5 ft').replace(/(\d+) (?:point|dot) (\d+)/, '$1.$2');
+    const v = rdLen(s) ?? rdLen(s.replace(/ (?=['"])/g, ''));
+    return v == null ? null : r4(v);
+  }
   const raw = String(txt ?? '').toLowerCase().replace(/(\d)\s*(cm|m)\b/g, '$1 $2').replace(/[^0-9a-zčćđšž.,\s]/g, ' ').replace(/([a-zčćđšž])[.,]+(\s|$)/g, '$1$2').split(/\s+/).filter(Boolean);
   if (!raw.length || raw.some((w) => /^(ili|do|između|izmedu|or|to|between|feet|foot|ft|inch|inches|yards?)$/.test(w))) return null; // raspon („metar ili dva”) nije dubina
   const isM = (w) => /^(m|metar|metra|metara|metri|meters?|metres?)$/.test(w), isCm = (w) => /^(cm|centimetar|centimetra|centimetara|centimetri|centi|centimeters?|centimetres?)$/.test(w), isZ = (w) => /^(zarez|točka|tocka|cijelih|cijela|cijelo|koma|point|dot)$/.test(w);
@@ -100,6 +108,16 @@ function parseDubina(txt) {
   if ((m = s.match(/^(\d) (\d{2})$/))) return +m[1] + +m[2] / 100;                                        // dva osamdeset
   return null;
 }
+// Američke jedinice (US): podaci ostaju metrički, pretvara se samo prikaz i upis. Količina i cijena stavke idu po prikazanoj jedinici
+// (m → ft, m² → sq ft, m³ → cu yd); duljine u poljima su stope i inči (5' 8"). Na metričkim jedinicama ove funkcije ne mijenjaju ništa.
+const r4 = (x) => Math.round(x * 1e4) / 1e4;
+const uQty = (q, u) => (q == null ? '' : fq(US ? r2(q * uFac(u)) : q));
+const uQtyRd = (str, u) => { const n = parseNum(str); return n == null || !US ? n : r4(n / uFac(u)); };
+const uPrc = (p, u) => (p == null || !US ? p : p / uFac(u));
+const uPrcRd = (str, u) => { const n = parseNum(str); return n == null || !US ? n : r4(n * uFac(u)); };
+const uLenIn = (m) => (m == null || m === '' ? '' : US ? ftin(+m) : fq(m));           // duljina u polju za upis
+const uLenRd = (str) => { if (!US) return parseNum(str); const v = rdLen(str); return v == null ? null : r4(v); };
+const unitOpts = (list, sel) => list.map((u) => `<option value="${esc(u)}" ${u === sel ? 'selected' : ''}>${esc(uUnit(u))}</option>`).join('');
 function parseNum(v) {
   if (typeof v === 'number') return v;
   let s = String(v ?? '').trim().replace(/\s|€/g, '');
@@ -147,7 +165,7 @@ function demoItems() {
   const ph = PHASES.map((x) => x.id), gi = GROUPS.map((x) => x.id);
   const all = hand.concat(gen).map((it, i) => [it, i]).sort((x, y) => gi.indexOf(x[0].group) - gi.indexOf(y[0].group) || ph.indexOf(x[0].phase) - ph.indexOf(y[0].phase) || x[1] - y[1]).map((x) => x[0]);
   syncArmatura(all);
-  return LANG === 'hr' ? all : all.map((it) => ({ ...it, desc: tx(it.desc), unit: tx(it.unit), basis: tx(it.basis) }));
+  return LANG === 'hr' ? all : all.map((it) => ({ ...it, desc: uText(tx(it.desc)), unit: tx(it.unit), basis: tx(it.basis) }));
 }
 // armatura prati količinu betona (procjena 100 kg/m³ dok nema statičkog proračuna), osim ako ju je korisnik upisao sam
 function syncArmatura(items) {
@@ -159,7 +177,7 @@ function syncArmatura(items) {
 }
 function newProject(name, demo) {
   return linkDoc({
-    v: 1, id: uid(), name: tx(name || 'Novi projekt'), lang: LANG, createdAt: Date.now(), updatedAt: Date.now(),
+    v: 1, id: uid(), name: tx(name || 'Novi projekt'), lang: LANG, units: US ? 'us' : 'si', createdAt: Date.now(), updatedAt: Date.now(),
     meta: { gradjevina: demo ? tx('Stambena zgrada s jednim stanom i garažom (P+1)') : '', lokacija: '', investitor: '', investitorOib: '', investitorAdr: '', izvodjac: '', izvodjacOib: '', izvodjacAdr: '', projektant: '', nadzor: '', pocetak: '', trajanjeDana: 180, jamstvoIzvrsenje: 10, jamstvoNedostaci: 5, jamstveniRokGod: 2, kaznaPromila: 1, mjesto: 'Zagreb' },
     pdf: demo ? { url: DEMO_PDF_URL, name: tx('Primjer: nacrti obiteljske kuće (10 str.)'), demo: true } : null,
     pageScale: {}, // page -> {mPerPt, src} aktivnog dokumenta (isti objekt kao docs[].pageScale)
@@ -238,7 +256,7 @@ async function openProject(id) {
   P = JSON.parse(JSON.stringify(body.data));
   if (!P.mode || !allowedModes().includes(P.mode)) P.mode = lastMode(); // stariji projekti i vrste izvan licence
   const mig0 = P.mig; migrate(P);
-  if (await relang(P)) { if (P.model) applySlots([...new Set(P.items.filter((i) => i.slot).map((i) => i.slot))]); touch(false); } // stavke izvedbe se slažu iznova na jeziku sučelja
+  const rl = await relang(P), ru = reunit(P); if (rl || ru) { if (P.model) applySlots([...new Set(P.items.filter((i) => i.slot).map((i) => i.slot))]); touch(false); } // stavke izvedbe se slažu iznova na jeziku sučelja
   undoStack = [];
   try { localStorage.setItem('gp.last', P.id); } catch {}
   setSave(cap.db ? 'Spremljeno u oblak' : 'Spremljeno u ovom pregledniku');
@@ -258,6 +276,9 @@ async function relang(p) {
   p.lang = LANG;
   return true;
 }
+// Opisi stavki koje program sam slaže nose mjere („dubine 2 m”, „d=30 cm”): pri promjeni jedinica slažu se iznova (applySlots),
+// a ostali opisi programa (primjer, katalog) prelaze u američke jedinice; natrag u metričke se tekst korisnika i kataloga ne dira.
+function reunit(p) { const from = p.units || 'si', to = US ? 'us' : 'si'; if (from === to) return false; if (to === 'us') for (const it of p.items || []) if (!it.slot) it.desc = uText(it.desc); p.units = to; return true; }
 // aktivni dokument projekta: P.pdf i P.pageScale uvijek pokazuju na njega
 function linkDoc(p) {
   p.docs ||= [];
@@ -637,7 +658,7 @@ function calibModal(pts) {
   <div class="btns"><button class="btn" id="mNo">Odustani</button><button class="btn primary" id="mOk">Postavi mjerilo</button></div>`, (m) => {
     $('#mNo', m).onclick = closeModal;
     $('#mOk', m).onclick = () => {
-      const L = parseNum($('#calLen', m).value); if (!L || L <= 0) return toast('Upiši duljinu u metrima.');
+      const L = uLenRd($('#calLen', m).value); if (!L || L <= 0) return toast('Upiši duljinu u metrima.');
       P.pageScale[curPage] = { mPerPt: L / lenPt, src: 'Ručno postavljeno' };
       P.meas.filter((x) => inPage(x, curPage)).forEach((x) => { x.value = measValue(x.type, x.pts, curPage); });
       P.items.forEach(recalcItem);
@@ -663,7 +684,7 @@ function assignMeasModal(m, existing) {
     <label for="nDesc">Opis nove stavke</label><textarea id="nDesc" rows="2" placeholder="npr. Zidanje vanjskih zidova opekarskim blokom d=25 cm"></textarea>
     <div class="row2" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
       <label for="nGroup">Vrsta radova<select id="nGroup">${GROUPS.map((g) => `<option value="${g.id}" ${g.id === guess ? 'selected' : ''}>${esc(g.n)}</option>`).join('')}</select></label>
-      <label for="nUnit">Jed. mjere<select id="nUnit">${UNITS.map((u) => `<option ${u === unit ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
+      <label for="nUnit">Jed. mjere<select id="nUnit">${unitOpts(UNITS, unit)}</select></label>
     </div>
   </div>
   <label for="mFactor">Faktor (množi izmjeru)${m.type === 'length' ? ' – npr. visina zida 2,60 da duljina postane m²' : m.type === 'area' ? ' – npr. debljina 0,15 da površina postane m³' : ''}</label>
@@ -825,10 +846,12 @@ function rbMap() {
 // količina brze stavke iz 3D modela: A ploha krova, F tlocrt, P opseg, W broj prozora i stijena, G staklena ograda (m)
 function tq(code, Q) { if (!code) return 0; if (!Q) return +code || 0; return code === 'A' ? Q.roofA : code === 'F' ? Q.A : code === 'P' ? Q.per : code === 'W' ? (Q.winN || 0) + (Q.slideN || 0) : code === 'G' ? Q.railGlass || 0 : 'VOD'.includes(code) ? (() => { const g = iskopQ(); return !g ? 0 : code === 'V' ? g.V : code === 'D' ? g.Ab : g.Vodvoz * rastK(); })() : +code || 0; }
 function krovQ() { try { return P.model ? MD.quantities(P.model) : null; } catch { return null; } }
-function krovAdd(desc, unit, qty, price, group) { desc = tx(desc); unit = tx(unit || 'kom'); if (!(price > 0)) { const c = cjenikFor(desc); if (c) price = c.p; } P.items.push({ id: uid(), group: group || TM().g || 'g14', desc: (String(desc).trim().charAt(0).toUpperCase() + String(desc).trim().slice(1)).slice(0, 240), unit: unit || 'kom', qty: qty > 0 ? r2(qty) : 0, price: price > 0 ? r2(price) : null, priceSrc: null, phase: groupOf(group || TM().g || 'g14').ph, status: 'rucno', qtyMode: 'manual', basis: 'Upisano u ponudu.' }); }
+function krovAdd(desc, unit, qty, price, group) { desc = uText(tx(desc)); unit = tx(unit || 'kom');
+  if (US && uUnitRd(unit) !== unit) { const mu = uUnitRd(unit), f = uFac(mu); unit = mu; if (qty) qty = r4(qty / f); if (price) price = r4(price * f); } /* stavka izgovorena u američkim jedinicama */
+  if (!(price > 0)) { const c = cjenikFor(desc); if (c) price = c.p; } P.items.push({ id: uid(), group: group || TM().g || 'g14', desc: (String(desc).trim().charAt(0).toUpperCase() + String(desc).trim().slice(1)).slice(0, 240), unit: unit || 'kom', qty: qty > 0 ? r2(qty) : 0, price: price > 0 ? r2(price) : null, priceSrc: null, phase: groupOf(group || TM().g || 'g14').ph, status: 'rucno', qtyMode: 'manual', basis: 'Upisano u ponudu.' }); }
 // rečenica (upisana ili izgovorena) → stavke; AI ako je dostupan, inače jednostavno čitanje „opis količina jedinica po cijena”
 async function krovParse(text) {
-  const unitOf = (u) => { u = String(u || '').toLowerCase(); return /m3|m³|kubi/.test(u) ? 'm³' : /m2|m²|kvadrat/.test(u) ? 'm²' : /^h$|sat/.test(u) ? 'h' : /^m$|metar|metara|dužn/.test(u) ? 'm' : /pau/.test(u) ? 'paušal' : /sat/.test(u) ? 'sat' : 'kom'; };
+  const unitOf = (u) => { u = String(u || '').toLowerCase(); if (US) { if (/cu(bic)?\.? ?y|^cy$|yd³|yard/.test(u)) return 'cu yd'; if (/sq(uare)?\.? ?f|^sf$|ft²/.test(u)) return 'sq ft'; if (/^(ft|lf|feet|foot|linear f)/.test(u)) return 'ft'; } return /m3|m³|kubi|cubic m/.test(u) ? 'm³' : /m2|m²|kvadrat/.test(u) ? 'm²' : /^h$|sat/.test(u) ? 'h' : /^m$|metar|metara|dužn/.test(u) ? 'm' : /pau/.test(u) ? 'paušal' : /sat/.test(u) ? 'sat' : 'kom'; };
   if (cap.sample) {
     try {
       const Q = krovQ(), r = await askJson(`${TM().tko || 'Izvođač radova'} diktira stavke ponude. Iz teksta izdvoji stavke. Vrati {"stavke": [{"opis": puni stručni opis stavke na hrvatskom, "kolicina": broj ili null, "jedinica": "m²" | "m" | "kom" | "paušal" | "sat", "cijena": jedinična cijena u eurima ili null}]}.${isKrov() ? ` Ako količina nije rečena, a stavka se odnosi na cijelu krovnu plohu, stavi ${Q ? r2(Q.roofA) : 'null'}.` : ''} Ništa ne izmišljaj.\n\nTekst: ${text}`, [], 'default');
@@ -836,7 +859,7 @@ async function krovParse(text) {
       if (out.length) return out;
     } catch (e) { console.warn(e); }
   }
-  return text.split(/[;\n]+|,\s+(?=[a-zčćšžđ])/i).map((t) => t.trim()).filter(Boolean).map((t) => { const m = t.match(/^(.*?)(?:\s+(\d+(?:[.,]\d+)?)\s*(m2|m²|m3|m³|kubi\w*|kvadrat\w*|m|kom\w*|pau\w*|sat\w*|h)?)?(?:\s+(?:po|x|×|á)\s*(\d+(?:[.,]\d+)?))?\s*(?:eura|eur|€)?\s*$/i) || []; return { desc: (m[1] || t).trim(), unit: unitOf(m[3]), qty: parseNum(m[2]) || 0, price: parseNum(m[4]) || 0 }; }).filter((q) => q.desc.length > 2);
+  return text.split(/[;\n]+|,\s+(?=[a-zčćšžđ])/i).map((t) => t.trim()).filter(Boolean).map((t) => { const m = t.match(/^(.*?)(?:\s+(\d+(?:[.,]\d+)?)\s*(m2|m²|m3|m³|kubi\w*|kvadrat\w*|cubic yards?|cu\.? ?yd|cy|square feet|sq\.? ?ft|sf|feet|ft|lf|cubic meters?|square meters?|meters?|pieces?|pcs|ea|m|kom\w*|pau\w*|sat\w*|h)?)?(?:\s+(?:po|at|x|×|á|@)\s*(\d+(?:[.,]\d+)?))?\s*(?:eura|euros?|eur|€)?\s*$/i) || []; return { desc: (m[1] || t).trim(), unit: unitOf(m[3]), qty: parseNum(m[2]) || 0, price: parseNum(m[4]) || 0 }; }).filter((q) => q.desc.length > 2);
 }
 let krovMatOpen = false;
 // stolarija: pozicije iz otvora 3D modela (ista vrsta i mjera = jedna pozicija)
@@ -869,12 +892,12 @@ function tradeExtra(Q) {
     const pit = iskopQ(), V = pit ? pit.Vodvoz : ITEMS().filter((i) => i.unit === 'm³' && /iskop/i.test(i.desc) && !/nasip|zatrpavanj/i.test(i.desc)).reduce((a, i) => a + (i.qty || 0), 0), k = pit ? rastK() : (P.krov && +P.krov.rast) || 1.25, kam = (P.krov && +P.krov.kam) || 10;
     return { html: `<details class="kp-mat" ${krovMatOpen ? 'open' : ''}><summary>Odvoz: koliko tura kamiona <span>${V ? 'broj tura: ' + Math.ceil(V * k / kam) : 'nema stavki iskopa'}</span></summary>
       <p class="note">${pit ? `Iz jame dubine ${fq(pit.d)} m: iskop ${fq(r2(pit.V))} m³${pit.zat && pit.Vzat > 0.005 ? ` − ${fq(r2(pit.Vzat))} m³ za zatrpavanje` : ''} =` : 'Zbroj stavki iskopa u ponudi:'} <b>${fq(r2(V))} m³</b> u sraslom stanju × ${fq(k)} = <b>${fq(r2(V * k))} m³</b> rastresitog materijala, kamionom od ${fq(kam)} m³ broj tura je <b>${Math.ceil(V * k / kam)}</b>.</p>
-      <label class="kp-av">Koeficijent rastresitosti <input id="kpRast" inputmode="decimal" value="${fq(k)}"></label> <label class="kp-av">Zapremina kamiona (m³) <input id="kpKam" inputmode="decimal" value="${fq(kam)}"></label>
+      <label class="kp-av">Koeficijent rastresitosti <input id="kpRast" inputmode="decimal" value="${fq(k)}"></label> <label class="kp-av">Zapremina kamiona (m³) <input id="kpKam" inputmode="decimal" value="${uQty(kam, 'm³')}"></label>
       <p class="note">Koeficijent ovisi o vrsti tla (zemlja i glina obično 1,2 do 1,3, stijena više). Provjeri ga za svoje tlo. Dio materijala koji ostaje za zatrpavanje ne odvozi se.</p></details>`,
       bind(W, again) {
         $('.kp-mat', W).ontoggle = (e) => { krovMatOpen = e.target.open; };
         $('#kpRast', W).onchange = (e) => { (P.krov ||= {}).rast = Math.max(1, Math.min(2, parseNum(e.target.value) || 1.25)); if (iskopQ()) { applySlots(['iskop']); touch(false); } again(); };
-        $('#kpKam', W).onchange = (e) => { (P.krov ||= {}).kam = Math.max(1, Math.min(40, parseNum(e.target.value) || 10)); again(); };
+        $('#kpKam', W).onchange = (e) => { (P.krov ||= {}).kam = Math.max(1, Math.min(40, uQtyRd(e.target.value, 'm³') || 10)); again(); };
       } };
   }
   return none;
@@ -891,9 +914,9 @@ function renderKrovPonuda() {
     <div class="kp-chips"><button class="chip chip-kat" id="kpKat" type="button" title="Ctrl+K">Katalog i moj cjenik…</button>${T.brze.map((q, i) => `<button class="chip" data-kq="${i}" type="button">+ ${esc(q[4] || q[0].split(',')[0].split('(')[0].trim())}</button>`).join('')}</div>
     <div class="kp-list">${its.length ? its.map((it) => `<div class="kp-row${needsOk(it) ? ' ai' : ''}" data-id="${it.id}">
       <textarea data-f="desc" rows="2" aria-label="Opis">${esc(it.desc)}</textarea>
-      <label>Količina<input data-f="qty" inputmode="decimal" value="${it.qty ? fq(it.qty) : ''}"></label>
-      <label>Jed.<input data-f="unit" value="${esc(it.unit || '')}"></label>
-      <label>Cijena €<input data-f="price" inputmode="decimal" value="${it.price ? fq(it.price) : ''}" placeholder="upiši"></label>
+      <label>Količina<input data-f="qty" inputmode="decimal" value="${it.qty ? uQty(it.qty, it.unit) : ''}"></label>
+      <label>Jed.<input data-f="unit" value="${esc(uUnit(it.unit || ''))}"></label>
+      <label>Cijena €<input data-f="price" inputmode="decimal" value="${it.price ? fq(r2(uPrc(it.price, it.unit))) : ''}" placeholder="upiši"></label>
       <div class="kp-amt">${it.price ? eur((it.qty || 0) * it.price) : '–'}${needsOk(it) ? '<small>okvirna cijena, potvrdi</small>' : ''}</div>
       <button class="icon-btn" data-kdel="${it.id}" aria-label="Ukloni stavku" type="button">×</button></div>`).join('') : '<p class="note">Još nema stavki. Dodaj ih gumbima iznad, upiši ili izgovori.</p>'}</div>
     <div class="kp-sum">${mz ? `<div><span>Vlastiti trošak (zbroj stavki)</span><b>${eur(t.sum / kf())}</b></div><div><span>Marža ${fq(mz)} %</span><b>${eur(t.sum - t.sum / kf())}</b></div>` : ''}<div><span>${mz ? 'Cijena za naručitelja bez PDV-a' : 'Ukupno bez PDV-a'}</span><b>${eur(t.sum)}</b></div><div><span>PDV 25 %</span><b>${eur(t.pdv)}</b></div><div class="tot"><span>Ukupno</span><b>${eur(t.total)}</b></div>${t.missing ? `<p class="note">Stavki bez cijene: ${t.missing}. Upiši cijenu u polje „Cijena €”.</p>` : ''}
@@ -907,7 +930,7 @@ function renderKrovPonuda() {
   const W = $('#trosWrap'), again = () => { touch(false); clearTimeout(renderKrovPonuda._t); renderKrovPonuda._t = setTimeout(() => { if (isTrade() && view === 'troskovnik') renderKrovPonuda(); renderCounts(); }, 0); };
   $$('[data-kq]', W).forEach((b) => b.onclick = () => { const q = T.brze[+b.dataset.kq]; pushUndo(); krovAdd(q[0], q[1], tq(q[2], Q), 0, q[3]); again(); });
   $$('.kp-row [data-f]', W).forEach((inp) => inp.onchange = () => { const it = P.items.find((i) => i.id === inp.closest('.kp-row').dataset.id); if (!it) return; pushUndo(); const f = inp.dataset.f;
-    if (f === 'desc') it.desc = inp.value.trim(); else if (f === 'unit') it.unit = inp.value.trim(); else if (f === 'qty') { it.qty = parseNum(inp.value) || 0; it.qtyMode = 'manual'; } else { it.price = parseNum(inp.value) || null; it.priceSrc = null; cjenikLearn(it); }
+    if (f === 'desc') it.desc = inp.value.trim(); else if (f === 'unit') it.unit = uUnitRd(inp.value.trim()); else if (f === 'qty') { it.qty = uQtyRd(inp.value, it.unit) || 0; it.qtyMode = 'manual'; } else { it.price = uPrcRd(inp.value, it.unit) || null; it.priceSrc = it.price == null ? null : 'rucno'; cjenikLearn(it); } // 'rucno': cijenu koju je upisao korisnik izmjena dubine ili izvedbe ne smije vratiti na katalošku
     it.status = 'rucno'; again(); });
   $$('[data-kdel]', W).forEach((b) => b.onclick = () => { pushUndo(); P.items = P.items.filter((i) => i.id !== b.dataset.kdel); again(); });
   const say = $('#kpSay', W), add = async () => { const txt = say.value.trim(); if (!txt) return; if (dictOn) cap.dict.stop().catch(() => {}); $('#kpAdd', W).disabled = true; const list = await krovParse(txt); if (list.length) { pushUndo(); list.forEach((q) => krovAdd(q.desc, q.unit, q.qty, q.price)); toast(`Dodano stavki: ${list.length}. Provjeri količine i cijene.`); again(); } else { $('#kpAdd', W).disabled = false; toast('Nisam prepoznao stavku. Upiši opis, količinu i cijenu.'); } };
@@ -992,9 +1015,9 @@ function rowHtml(it, rb) {
   return `<tr class="st-${it.status}" data-id="${it.id}">
     <td class="rb">${rb}</td>
     <td><textarea class="cell" data-f="desc" rows="2">${esc(it.desc)}</textarea>${it.basis ? `<div class="basis" title="Obrazloženje količine">ⓘ ${esc(it.basis)}</div>` : ''}</td>
-    <td><select class="cell" data-f="unit">${UNITS.concat(UNITS.includes(it.unit) ? [] : [it.unit]).map((u) => `<option ${u === it.unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></td>
-    <td><input class="cell n" data-f="qty" inputmode="decimal" value="${fq(it.qty)}" title="${it.qtyMode === 'meas' ? 'Količina iz izmjera na nacrtu. Upiši broj da je nadjačaš.' : 'Upiši količinu'}">${hasMeas && it.qtyMode !== 'meas' ? '<button class="btn small" data-remeas style="margin-top:2px">Vrati na izmjeru</button>' : ''}</td>
-    <td class="pc"><input class="cell n" data-f="price" inputmode="decimal" value="${fp(it.price)}" placeholder="–">${it.priceSrc === 'ai' ? '<span class="dot-ai" title="Cijenu je predložio AI"></span>' : it.priceSrc === 'kat' ? '<span class="dot-kat" title="Okvirna tržišna cijena iz kataloga izvedbe. Potvrdi je ili upiši svoju."></span>' : ''}</td>
+    <td><select class="cell" data-f="unit">${unitOpts(UNITS.concat(UNITS.includes(it.unit) ? [] : [it.unit]), it.unit)}</select></td>
+    <td><input class="cell n" data-f="qty" inputmode="decimal" value="${uQty(it.qty, it.unit)}" title="${it.qtyMode === 'meas' ? 'Količina iz izmjera na nacrtu. Upiši broj da je nadjačaš.' : 'Upiši količinu'}">${hasMeas && it.qtyMode !== 'meas' ? '<button class="btn small" data-remeas style="margin-top:2px">Vrati na izmjeru</button>' : ''}</td>
+    <td class="pc"><input class="cell n" data-f="price" inputmode="decimal" value="${fp(uPrc(it.price, it.unit))}" placeholder="–">${it.priceSrc === 'ai' ? '<span class="dot-ai" title="Cijenu je predložio AI"></span>' : it.priceSrc === 'kat' ? '<span class="dot-kat" title="Okvirna tržišna cijena iz kataloga izvedbe. Potvrdi je ili upiši svoju."></span>' : ''}</td>
     <td class="tot">${amt ? nf2.format(amt) : '–'}</td>
     <td><select class="cell" data-f="phase">${P.phases.map((p) => `<option value="${p.id}" ${p.id === it.phase ? 'selected' : ''}>${esc(p.n)}</option>`).join('')}</select></td>
     <td><div class="acts"><span class="pill ${st.c}">${st.n}</span>${needsOk(it) ? '<button class="icon-btn okb" data-ok title="Potvrdi">✓</button>' : ''}<button class="icon-btn" data-ask title="Pitaj AI o ovoj stavci">?</button><button class="icon-btn del" data-del title="Obriši stavku">×</button></div></td>
@@ -1029,8 +1052,8 @@ function bindTroskovnik() {
     const inp = e.target.closest ? e.target.closest('[data-f]') : null, tr = inp && inp.closest('tr[data-id]'); if (!tr) return;
     const it = trItem(tr.dataset.id); if (!it) return;
     const f = inp.dataset.f; let all = false;
-    if (f === 'qty') { const n = parseNum(inp.value); it.qty = n ?? 0; it.qtyMode = 'manual'; it.status = 'rucno'; if (it.group === 'g03') { syncArmatura(P.items); all = true; } }
-    else if (f === 'price') { const n = parseNum(inp.value); it.price = n; it.priceSrc = n === null ? null : 'rucno'; if (n) cjenikLearn(it); }
+    if (f === 'qty') { const n = uQtyRd(inp.value, it.unit); it.qty = n ?? 0; it.qtyMode = 'manual'; it.status = 'rucno'; if (it.group === 'g03') { syncArmatura(P.items); all = true; } }
+    else if (f === 'price') { const n = uPrcRd(inp.value, it.unit); it.price = n; it.priceSrc = n === null ? null : 'rucno'; if (n) cjenikLearn(it); }
     else if (f === 'desc') { it.desc = inp.value; if (it.status === 'ai') it.status = 'rucno'; }
     else it[f] = inp.value;
     touch();
@@ -1059,17 +1082,17 @@ function addItemModal(group, preset = {}) {
   <label for="aDesc">Opis</label><textarea id="aDesc" rows="3">${esc(preset.desc || '')}</textarea>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
     <label for="aGroup">Vrsta radova<select id="aGroup">${GROUPS.map((g) => `<option value="${g.id}" ${g.id === group ? 'selected' : ''}>${esc(g.n)}</option>`).join('')}</select></label>
-    <label for="aUnit">Jed. mjere<select id="aUnit">${UNITS.concat(preset.unit && !UNITS.includes(preset.unit) ? [preset.unit] : []).map((u) => `<option ${u === (preset.unit || 'm²') ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></label>
+    <label for="aUnit">Jed. mjere<select id="aUnit">${unitOpts(UNITS.concat(preset.unit && !UNITS.includes(preset.unit) ? [preset.unit] : []), preset.unit || 'm²')}</select></label>
     <label for="aQty">Količina<input id="aQty" inputmode="decimal"></label>
     <label for="aPrice">Jed. cijena (€)<input id="aPrice" inputmode="decimal" placeholder="neobavezno" value="${preset.price ? fp(preset.price) : ''}"></label>
   </div>
   <div class="btns"><button class="btn" id="mNo">Odustani</button><button class="btn primary" id="mOk">Dodaj</button></div>`, (m) => {
     $('#mNo', m).onclick = closeModal;
-    const ad = $('#aDesc', m), ap = $('#aPrice', m), sug = () => { const c = cjenikFor(ad.value); if (c && !ap.value) { ap.value = fp(c.p); ap.title = 'Cijena iz tvog cjenika'; } }; ad.onchange = sug; sug();
+    const ad = $('#aDesc', m), ap = $('#aPrice', m), sug = () => { const c = cjenikFor(ad.value); if (c && !ap.value) { ap.value = fp(uPrc(c.p, $('#aUnit', m).value)); ap.title = 'Cijena iz tvog cjenika'; } }; ad.onchange = sug; sug();
     $('#mOk', m).onclick = () => {
       const d = $('#aDesc', m).value.trim(); if (!d) return toast('Upiši opis stavke.');
-      const g = $('#aGroup', m).value, price = parseNum($('#aPrice', m).value);
-      const it = { id: uid(), group: g, desc: d, unit: $('#aUnit', m).value, qty: parseNum($('#aQty', m).value) || 0, price, priceSrc: price === null ? null : 'rucno', phase: groupOf(g).ph, status: 'rucno', qtyMode: 'manual', basis: '' };
+      const g = $('#aGroup', m).value, au = $('#aUnit', m).value, price = uPrcRd($('#aPrice', m).value, au);
+      const it = { id: uid(), group: g, desc: d, unit: au, qty: uQtyRd($('#aQty', m).value, au) || 0, price, priceSrc: price === null ? null : 'rucno', phase: groupOf(g).ph, status: 'rucno', qtyMode: 'manual', basis: '' };
       P.items.push(it); cjenikLearn(it);
       closeModal(); touch(); renderTroskovnik();
     };
@@ -1176,7 +1199,7 @@ function exportCsv() {
   const rb = rbMap(), withPrice = role === 'izvodjac' || P.items.some((i) => i.price);
   const rows = [['Rb', 'Vrsta radova', 'Opis', 'Jed. mjere', 'Količina'].concat(withPrice ? ['Jed. cijena (EUR)', 'Iznos (EUR)'] : []).concat(['Faza', 'Status']).map((h) => tx(h))];
   for (const g of GROUPS) for (const it of ITEMS().filter((i) => i.group === g.id)) {
-    rows.push([rb[it.id], tx(g.n), it.desc, it.unit, fq(it.qty)].concat(withPrice ? [fp(it.price), fp((it.qty || 0) * (it.price || 0))] : []).concat([phaseName(it.phase), tx(STATUS[it.status]?.n || '')]));
+    rows.push([rb[it.id], tx(g.n), it.desc, uUnit(it.unit), uQty(it.qty, it.unit)].concat(withPrice ? [fp(uPrc(it.price, it.unit)), fp((it.qty || 0) * (it.price || 0))] : []).concat([phaseName(it.phase), tx(STATUS[it.status]?.n || '')]));
   }
   const t = totals();
   if (withPrice) { rows.push([]); rows.push(['', '', tx('Ukupno bez PDV-a'), '', '', '', fp(t.sum)]); rows.push(['', '', tx('PDV 25 %'), '', '', '', fp(t.pdv)]); rows.push(['', '', tx('SVEUKUPNO'), '', '', '', fp(t.total)]); }
@@ -1190,7 +1213,7 @@ function troskovnikDocHtml() {
   for (const g of GROUPS) {
     const its = ITEMS().filter((i) => i.group === g.id); if (!its.length) continue;
     body += `<h3>${ROMAN[gi++]}. ${esc(g.n)}</h3><table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;width:100%"><tr><th>Rb</th><th>Opis</th><th>Jed.</th><th>Količina</th>${withPrice ? '<th>Jed. cijena</th><th>Iznos</th>' : ''}</tr>` +
-      its.map((it) => `<tr><td>${rb[it.id]}</td><td>${esc(it.desc)}</td><td>${esc(it.unit)}</td><td align="right">${fq(it.qty)}</td>${withPrice ? `<td align="right">${fp(it.price == null ? null : it.price * kf())}</td><td align="right">${fp((it.qty || 0) * (it.price || 0) * kf())}</td>` : ''}</tr>`).join('') +
+      its.map((it) => `<tr><td>${rb[it.id]}</td><td>${esc(it.desc)}</td><td>${esc(uUnit(it.unit))}</td><td align="right">${uQty(it.qty, it.unit)}</td>${withPrice ? `<td align="right">${fp(it.price == null ? null : uPrc(it.price, it.unit) * kf())}</td><td align="right">${fp((it.qty || 0) * (it.price || 0) * kf())}</td>` : ''}</tr>`).join('') +
       (withPrice ? `<tr><td colspan="5" align="right"><b>Ukupno ${esc(g.n)}</b></td><td align="right"><b>${fp(t.byGroup[g.id])}</b></td></tr>` : '') + '</table>';
   }
   if (withPrice) body += `<h3>REKAPITULACIJA</h3><table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;width:100%">${GROUPS.filter((g) => t.byGroup[g.id] !== undefined).map((g) => `<tr><td>${esc(g.n)}</td><td align="right">${fp(t.byGroup[g.id])} €</td></tr>`).join('')}<tr><td>Ukupno bez PDV-a</td><td align="right">${fp(t.sum)} €</td></tr><tr><td>PDV 25 %</td><td align="right">${fp(t.pdv)} €</td></tr><tr><td><b>SVEUKUPNO</b></td><td align="right"><b>${fp(t.total)} €</b></td></tr></table>`;
@@ -1299,7 +1322,7 @@ const MF = [
 ];
 function krovContractHtml() {
   const T = TM(), M = P.meta, t = totals(), d = (x) => esc(x || '______________'), av = Math.min(90, Math.max(0, +M.avansPct >= 0 && M.avansPct !== '' && M.avansPct != null ? +M.avansPct : 30)), its = ITEMS();
-  const rows = its.map((it, i) => `<tr><td>${i + 1}.</td><td>${esc(it.desc)}</td><td class="n">${fq(it.qty)} ${esc(it.unit)}</td><td class="n">${it.price ? fp(it.price * kf()) : ''}</td><td class="n">${it.price ? fp((it.qty || 0) * it.price * kf()) : ''}</td></tr>`).join('');
+  const rows = its.map((it, i) => `<tr><td>${i + 1}.</td><td>${esc(it.desc)}</td><td class="n">${uQty(it.qty, it.unit)} ${esc(uUnit(it.unit))}</td><td class="n">${it.price ? fp(uPrc(it.price, it.unit) * kf()) : ''}</td><td class="n">${it.price ? fp((it.qty || 0) * it.price * kf()) : ''}</td></tr>`).join('');
   return `<h2>${T.ugovor}</h2><p style="text-align:center">br. ______ / ${new Date().getFullYear()}.</p>
 <p>Mjesto i datum sklapanja: ${d(M.mjesto)}, ______________. Ugovorne strane su:</p>
 <p><b>Naručitelj:</b> ${d(M.investitor)}, ${d(M.investitorAdr)}, OIB ${d(M.investitorOib)}</p>
@@ -1462,7 +1485,7 @@ function rastK() { return (P.krov && +P.krov.rast >= 1 && +P.krov.rast) || MD.op
 function iskopArg(p = P) { return p.iskop ? { ...p.iskop, ...(p.krov && +p.krov.rast >= 1 ? { rast: +p.krov.rast } : {}) } : undefined; }
 function pitSpec() {
   const g = iskopQ(); if (!g) return null;
-  return { bottom: g.bottom, top: g.top, d: g.d, fp: P.model.fp, heap: g.Vodvoz * rastK(), labels: [TX`dubina ${fq(g.d)} m`, TX`iskop ${fq(r2(g.V))} m³ · dno ${fq(r2(g.Ab))} m²`] };
+  return { bottom: g.bottom, top: g.top, d: g.d, fp: P.model.fp, heap: g.Vodvoz * rastK(), labels: [uText(TX`dubina ${fq(g.d)} m`), uText(TX`iskop ${fq(r2(g.V))} m³ · dno ${fq(r2(g.Ab))} m²`)] };
 }
 function v3dBuild() { V.pitSpec = pitSpec(); V.build(P.model, P.build); }
 function applyPit() { if (V && V.model && JSON.stringify(V.pitSpec || null) !== JSON.stringify(pitSpec())) V.setPit(pitSpec()); }
@@ -1483,18 +1506,18 @@ function setIskop(patch, quiet) {
 let iskMore = false;
 function iskopHtml() {
   const x = MD.normIskop(P.iskop), g = iskopQ(), tlo = { rast: rastK() }, kam = (P.krov && +P.krov.kam) || 10;
-  const POK = [[0, 'Okomito'], [0.5, '2:1'], [1, '1:1'], [1.5, '1:1,5']];
+  const POK = [[0, 'Okomito'], [0.5, '2:1'], [1, '1:1'], [1.5, tx('1:1,5')]]  /* bez slova: prevoditelj ekrana ga preskače, pa se prevodi ovdje */;
   return `<div class="box iskbox"><h3>Iskop</h3>
     <label class="isk-l" for="iskD">Dubina iskopa</label>
-    <div class="isk-row"><input id="iskD" inputmode="decimal" autocomplete="off" placeholder="npr. 1,73" value="${x ? fq(x.d) : ''}" aria-describedby="iskHint"><span class="isk-u">m</span><button class="btn" id="iskMic" type="button">Govori</button></div>
-    <div class="isk-chips">${[0.5, 1, 1.5, 2, 2.5, 3].map((c) => `<button class="chip" data-iskd="${c}" type="button" aria-pressed="${!!x && x.d === c}">${fq(c)} m</button>`).join('')}</div>
-    <p class="note" id="iskHint">Upiši ili reci dubinu: „1,73”, „metar i pol”, „173 cm”.</p>
+    <div class="isk-row"><input id="iskD" inputmode="decimal" autocomplete="off" placeholder="npr. 1,73" value="${x ? esc(uLenIn(x.d)) : ''}" aria-describedby="iskHint"><span class="isk-u">m</span><button class="btn" id="iskMic" type="button">Govori</button></div>
+    <div class="isk-chips">${US ? [2, 3, 4, 5, 6, 8, 10].map((f) => `<button class="chip" data-iskd="${r2(f * 0.3048)}" type="button" aria-pressed="${!!x && x.d === r2(f * 0.3048)}">${f} ft</button>`).join('') : [0.5, 1, 1.5, 2, 2.5, 3].map((c) => `<button class="chip" data-iskd="${c}" type="button" aria-pressed="${!!x && x.d === c}">${fq(c)} m</button>`).join('')}</div>
+    <p class="note" id="iskHint">${US ? 'Type or say the depth: “5 ft 8 in”, “six feet”, “68 in”. A number alone means feet.' : 'Upiši ili reci dubinu: „1,73”, „metar i pol”, „173 cm”.'}</p>
     ${g ? `<div class="isk-res"><div><span>Obujam iskopa</span><b>${fq(r2(g.V))} m³</b></div><div><span>Dno jame</span><b>${fq(r2(g.Ab))} m²</b></div><div><span>Odvoz, rastresito</span><b>${fq(r2(g.Vodvoz * tlo.rast))} m³</b></div><div><span>Tura kamiona (${fq(kam)} m³)</span><b>${Math.ceil(g.Vodvoz * tlo.rast / kam)}</b></div></div>
     <details class="isk-more" ${iskMore ? 'open' : ''}><summary>Radni prostor, pokos i prateći radovi</summary>
-      <label class="isk-f">Radni prostor oko objekta <span><input id="iskRp" inputmode="decimal" value="${fq(g.rp)}"> m</span></label>
+      <label class="isk-f">Radni prostor oko objekta <span><input id="iskRp" inputmode="decimal" value="${esc(uLenIn(g.rp))}"> m</span></label>
       <div class="isk-f"><span>Stranice jame</span><div class="seg">${POK.map(([n, l]) => `<button type="button" data-iskn="${n}" aria-pressed="${g.n === n}">${l}</button>`).join('')}</div></div>
       <label class="isk-c"><input type="checkbox" id="iskZat" ${g.zat ? 'checked' : ''}> Zatrpavanje oko objekta <b>${fq(r2(g.Vzat))} m³</b></label>
-      <label class="isk-c"><input type="checkbox" id="iskSlOn" ${g.sl > 0 ? 'checked' : ''}> Šljunčani nasip na dnu <span><input id="iskSl" inputmode="numeric" value="${Math.round((g.sl || 0.3) * 100)}"> cm</span> <b>${g.sl > 0 ? fq(r2(g.Vsl)) + ' m³' : ''}</b></label>
+      <label class="isk-c"><input type="checkbox" id="iskSlOn" ${g.sl > 0 ? 'checked' : ''}> Šljunčani nasip na dnu <span><input id="iskSl" inputmode="numeric" value="${US ? Math.round((g.sl || 0.3048) / 0.0254) : Math.round((g.sl || 0.3) * 100)}"> cm</span> <b>${g.sl > 0 ? fq(r2(g.Vsl)) + ' m³' : ''}</b></label>
       <label class="isk-c"><input type="checkbox" id="iskDren" ${g.dren ? 'checked' : ''}> Drenaža oko objekta <b>${fq(r2(g.per0))} m</b></label>
       <p class="note">Količine su u sraslom stanju i služe za ponudu; obračun ide po stvarno izvedenom. Stranice dubljeg iskopa moraju se osigurati pokosom ili razupiranjem prema projektu i pravilima zaštite na radu: program računa količine, ne dokazuje stabilnost iskopa.</p>
     </details>
@@ -1505,8 +1528,8 @@ function iskopHtml() {
 function bindIskop(side) {
   const el = $('#iskD', side); if (!el) return;
   const commit = (v, src) => {
-    if (!(v > 0)) { el.classList.add('bad'); toast('Nisam razumio dubinu. Upiši je u metrima, npr. 1,73.'); return; }
-    const lim = MD.ISKOP_LIM.d; if (v < lim[0] || v > lim[1]) { el.classList.add('bad'); toast(`Dubina iskopa mora biti između ${fq(lim[0])} i ${fq(lim[1])} m.`); return; }
+    if (!(v > 0)) { el.classList.add('bad'); toast(US ? 'I did not understand the depth. Enter it in feet and inches, e.g. 5 ft 8 in.' : 'Nisam razumio dubinu. Upiši je u metrima, npr. 1,73.'); return; }
+    const lim = MD.ISKOP_LIM.d; if (v < lim[0] || v > lim[1]) { el.classList.add('bad'); toast(`Dubina iskopa mora biti između ${fq(lim[0])} m i ${fq(lim[1])} m.`); return; }
     const g = setIskop({ d: v }); if (g) toast(`Dubina iskopa ${fq(g.d)} m${src ? ' (' + src + ')' : ''}: iskop ${fq(r2(g.V))} m³.`);
   };
   el.onchange = () => { if (el.value.trim()) commit(parseDubina(el.value)); };
@@ -1519,10 +1542,10 @@ function bindIskop(side) {
   $$('[data-iskd]', side).forEach((b) => b.onclick = () => commit(+b.dataset.iskd));
   const more = $('.isk-more', side); if (!more) return;
   more.ontoggle = () => { iskMore = more.open; };
-  $('#iskRp', side).onchange = (e) => { const v = parseNum(e.target.value); setIskop({ rp: v == null ? 0.5 : v }); };
+  $('#iskRp', side).onchange = (e) => { const v = uLenRd(e.target.value); setIskop({ rp: v == null ? 0.5 : v }); };
   $$('[data-iskn]', side).forEach((b) => b.onclick = () => setIskop({ n: +b.dataset.iskn }));
   $('#iskZat', side).onchange = (e) => setIskop({ zat: e.target.checked });
-  const sl = () => { const cm = parseNum($('#iskSl', side).value); return $('#iskSlOn', side).checked ? Math.max(0.05, (cm > 0 ? cm : 30) / 100) : 0; };
+  const sl = () => { const cm = parseNum($('#iskSl', side).value); return $('#iskSlOn', side).checked ? Math.max(0.05, US ? (cm > 0 ? cm : 12) * 0.0254 : (cm > 0 ? cm : 30) / 100) : 0; }; // na američkim jedinicama polje je u inčima
   $('#iskSlOn', side).onchange = () => setIskop({ sl: sl() }); $('#iskSl', side).onchange = () => { if ($('#iskSlOn', side).checked) setIskop({ sl: sl() }); };
   $('#iskDren', side).onchange = (e) => setIskop({ dren: e.target.checked });
   $('#iskView', side).onclick = () => { if (v3dStage !== 0) { v3dStage = 0; V?.setStage(0); renderStages3d(); } V?.view('pit'); };
@@ -1568,23 +1591,24 @@ function setObjekt(type, dims) {
   touch();
   return n;
 }
+const LEN_DIM = new Set(['W', 'D', 'storeyH', 'ov']); // mjere objekta koje su duljine (ostalo su brojevi: etaže, nagib)
 function objektHtml() {
   const d = curDims(), T = typeOf(), Q = MD.quantities(P.model), sp = P.modelType === 'ai' && P.modelSpec ? P.modelSpec : null, PB = sp ? MD.partBoxes(sp) : [];
   const F = [['W', 'Širina (m)'], ['D', 'Dubina (m)'], ['floors', 'Broj etaža'], ['storeyH', 'Visina etaže (m)'], ['pitch', 'Nagib krova (°)'], ['ov', 'Prepust krova (m)']];
   return `<details class="ogrp" data-g="objekt" ${openGrp.has('objekt') ? 'open' : ''}><summary><span class="gn">Objekt i dimenzije</span><span class="gv">${esc(T.n)}${P.model.resized ? ' (izmijenjeno)' : ''}</span><span class="gc">${fq(d.W)} × ${fq(d.D)} m · ${MD.etaze(d.floors)}</span></summary>
     <div class="opts">${MD.TYPES.filter((t) => (!t.demo || hasDemo()) && (!t.ai || P.modelBase || P.modelSpec)).map((t) => `<button class="opt" data-ty="${t.id}" aria-pressed="${t.id === T.id}"><span class="on">${esc(t.n)}</span><span class="pr">${t.d ? MD.etaze(t.d.floors) : ''}</span><span class="nt">${t.d ? `${fq(t.d.W)} × ${fq(t.d.D)} m, etaža ${fq(t.d.storeyH)} m` : esc(t.note)}</span></button>`).join('')}
-      ${sp ? `<div class="dims">${[['W', 'Širina podnožja (m)'], ['D', 'Dubina podnožja (m)']].map(([k, l]) => `<label for="dm_${k}">${l}<input id="dm_${k}" data-dm="${k}" inputmode="decimal" value="${fq(d[k])}"></label>`).join('')}</div>
+      ${sp ? `<div class="dims">${[['W', 'Širina podnožja (m)'], ['D', 'Dubina podnožja (m)']].map(([k, l]) => `<label for="dm_${k}">${l}<input id="dm_${k}" data-dm="${k}" inputmode="decimal" value="${uLenIn(d[k])}"></label>`).join('')}</div>
         ${sp.parts.map((p, i) => `<div class="part" data-part="${i}"><b>${i + 1}. <input class="pn" data-pf="name" value="${esc(p.name)}" aria-label="Naziv dijela"></b>
-          <div class="dims"><label>Broj etaža<input data-pf="floors" inputmode="numeric" value="${p.floors}"></label><label>Visine etaža (m)<input data-pf="heights" value="${p.heights.map((h) => fq(h)).join(' / ')}" title="Visina svake etaže odozdo prema gore, odvojeno kosom crtom. Jedan broj vrijedi za sve etaže."></label>
-          ${i ? [['g', 'Uvlaka gore (m)'], ['d', 'Uvlaka desno (m)'], ['dl', 'Uvlaka dolje (m)'], ['l', 'Uvlaka lijevo (m)']].map(([k, l]) => `<label>${l}<input data-pf="in_${k}" inputmode="decimal" value="${fq(p.inset[k])}"></label>`).join('') : ''}</div>
+          <div class="dims"><label>Broj etaža<input data-pf="floors" inputmode="numeric" value="${p.floors}"></label><label>Visine etaža (m)<input data-pf="heights" value="${esc(p.heights.map((h) => uLenIn(h)).join(' / '))}" title="Visina svake etaže odozdo prema gore, odvojeno kosom crtom. Jedan broj vrijedi za sve etaže."></label>
+          ${i ? [['g', 'Uvlaka gore (m)'], ['d', 'Uvlaka desno (m)'], ['dl', 'Uvlaka dolje (m)'], ['l', 'Uvlaka lijevo (m)']].map(([k, l]) => `<label>${l}<input data-pf="in_${k}" inputmode="decimal" value="${esc(uLenIn(p.inset[k]))}"></label>`).join('') : ''}</div>
           ${(p.balconies || []).length ? '<p class="note" style="margin:8px 0 0">Balkoni: strana tlocrta i ograda; ispod početak, kraj i istak u metrima te etaže.</p>' : ''}
           ${(p.balconies || []).map((b, j) => { const hz = b.side === 'gore' || b.side === 'dolje', sp = (hz ? PB[i]?.W : PB[i]?.D) || 1; return `<div class="balk" data-bal="${j}"><select data-bf="side" title="Strana dijela na tlocrtu">${MD.SIDES.map((sd) => `<option ${b.side === sd ? 'selected' : ''}>${sd}</option>`).join('')}</select><select data-bf="rail" title="Ograda">${[['staklo', 'staklena'], ['metal', 'metalna'], ['zid', 'zidana']].map(([k, l]) => `<option value="${k}" ${b.rail === k ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn small" data-bkdel="${i}:${j}" title="Ukloni balkon">×</button>
-            <input data-bf="a" inputmode="decimal" value="${fq(r2(b.x0 * sp))}" title="Početak balkona u m, mjereno od ${hz ? 'lijevog' : 'gornjeg'} ruba dijela na tlocrtu"><input data-bf="b" inputmode="decimal" value="${fq(r2(b.x1 * sp))}" title="Kraj balkona u m"><input data-bf="d" inputmode="decimal" value="${fq(b.d)}" title="Istak balkona u m"><input data-bf="fl" value="${(b.floors || []).join(', ')}" placeholder="sve etaže" title="Etaže dijela na kojima je balkon (1 = najdonja); prazno = sve"></div>`; }).join('')}
+            <input data-bf="a" inputmode="decimal" value="${esc(uLenIn(r2(b.x0 * sp)))}" title="Početak balkona u m, mjereno od ${hz ? 'lijevog' : 'gornjeg'} ruba dijela na tlocrtu"><input data-bf="b" inputmode="decimal" value="${esc(uLenIn(r2(b.x1 * sp)))}" title="Kraj balkona u m"><input data-bf="d" inputmode="decimal" value="${esc(uLenIn(b.d))}" title="Istak balkona u m"><input data-bf="fl" value="${(b.floors || []).join(', ')}" placeholder="sve etaže" title="Etaže dijela na kojima je balkon (1 = najdonja); prazno = sve"></div>`; }).join('')}
           <button class="btn small" data-bkadd="${i}">+ Balkon</button>
           ${i ? `<button class="btn small" data-pdel="${i}">Ukloni ovaj dio</button>` : ''}</div>`).join('')}
         ${sp.parts.length < 4 ? '<button class="btn small" id="pAdd">+ Dodaj uvučeni gornji dio</button>' : ''}
         ${sp.facades.length ? `<div class="part"><b>Pročelja s nacrta: na kojoj su strani tlocrta</b><div class="dims">${sp.facades.map((f, i) => `<label>${esc(String(f.name || 'Pročelje ' + (i + 1)).slice(0, 34))}<select data-fs="${i}">${MD.SIDES.map((sd) => `<option value="${sd}" ${f.side === sd ? 'selected' : ''}>${sd}</option>`).join('')}</select></label>`).join('')}</div></div>` : ''}`
-      : `<div class="dims">${F.map(([k, l]) => `<label for="dm_${k}">${l}<input id="dm_${k}" data-dm="${k}" inputmode="decimal" value="${fq(d[k])}" title="${MD.DIM_LIM[k].join(' – ')}"></label>`).join('')}</div>`}
+      : `<div class="dims">${F.map(([k, l]) => `<label for="dm_${k}">${l}<input id="dm_${k}" data-dm="${k}" inputmode="decimal" value="${LEN_DIM.has(k) ? esc(uLenIn(d[k])) : fq(d[k])}" title="${MD.DIM_LIM[k].join(' – ')}${LEN_DIM.has(k) ? ' m' : ''}"></label>`).join('')}</div>`}
       <p class="note">Ukupna visina ${fq(r2(MD.topOf(P.model)))} m, ${MD.etaze(d.floors)}. Tlocrt prizemlja ${fq(r2(Q.A))} m², sve etaže ${fq(r2(Q.slabVol / 0.2))} m².${sp ? ' Gore, desno, dolje i lijevo su strane slike tlocrta na nacrtu. Otvori se nakon svake promjene slažu iznova iz pročitanih pročelja.' : P.modelType === 'nacrt' || P.modelType === 'ai' ? ' Model iz nacrta se rasteže: prozori i vrata zadržavaju veličinu, etaže se dodaju ponavljanjem kata.' : ''}</p>
       <button class="btn primary" id="dmApply">Primijeni dimenzije</button>
       ${pdfDoc && !P.pdf?.demo ? '<button class="btn small ai" id="dmAiModel" title="AI pročita tlocrt, presjek i pročelja iz otvorenog dokumenta i složi model">AI: složi 3D model iz nacrta</button>' : ''}
@@ -1593,17 +1617,17 @@ function objektHtml() {
 function bindObjekt(side) {
   const after = (n, msg) => { render3D(); renderCounts(); toast(msg + (n ? ` Preračunato ${n} stavki izvedbe.` : '')); };
   $$('[data-ty]', side).forEach((b) => b.onclick = () => { openGrp.add('objekt'); const n = setObjekt(b.dataset.ty), T = typeOf(); after(n, `${T.n}: standardne dimenzije${T.build ? ' i uobičajena izvedba' : ''}.`); });
-  const readParts = () => $$('[data-part]', side).map((el, i) => { const g = (k) => $(`[data-pf="${k}"]`, el)?.value ?? '', hs = g('heights').split(/[\/;]|\s+-\s+/).map((x) => parseNum(x.trim())).filter((v) => v > 0);
+  const readParts = () => $$('[data-part]', side).map((el, i) => { const g = (k) => $(`[data-pf="${k}"]`, el)?.value ?? '', hs = g('heights').split(/[\/;]|\s+-\s+/).map((x) => uLenRd(x.trim())).filter((v) => v > 0);
     const old = P.modelSpec?.parts[i] || {}, PB = MD.partBoxes(P.modelSpec)[i] || { W: 1, D: 1 };
-    const balconies = $$("[data-bal]", el).map((r) => { const v = (k) => $(`[data-bf="${k}"]`, r).value, sd = v('side'), sp = (sd === 'gore' || sd === 'dolje' ? PB.W : PB.D) || 1; return { side: sd, x0: (parseNum(v('a')) || 0) / sp, x1: (parseNum(v('b')) || 0) / sp, d: parseNum(v('d')) || 1.5, rail: v('rail'), floors: v('fl').split(/[,; ]+/).map(Number).filter((n) => n > 0) }; });
-    return { ...(old.shape ? { shape: old.shape } : {}), name: g('name'), floors: parseNum(g('floors')) || hs.length || 1, heights: hs, inset: i ? { g: parseNum(g('in_g')) || 0, d: parseNum(g('in_d')) || 0, dl: parseNum(g('in_dl')) || 0, l: parseNum(g('in_l')) || 0 } : null, balconies }; });
+    const balconies = $$("[data-bal]", el).map((r) => { const v = (k) => $(`[data-bf="${k}"]`, r).value, sd = v('side'), sp = (sd === 'gore' || sd === 'dolje' ? PB.W : PB.D) || 1; return { side: sd, x0: (uLenRd(v('a')) || 0) / sp, x1: (uLenRd(v('b')) || 0) / sp, d: uLenRd(v('d')) || 1.5, rail: v('rail'), floors: v('fl').split(/[,; ]+/).map(Number).filter((n) => n > 0) }; });
+    return { ...(old.shape ? { shape: old.shape } : {}), name: g('name'), floors: parseNum(g('floors')) || hs.length || 1, heights: hs, inset: i ? { g: uLenRd(g('in_g')) || 0, d: uLenRd(g('in_d')) || 0, dl: uLenRd(g('in_dl')) || 0, l: uLenRd(g('in_l')) || 0 } : null, balconies }; });
   $$('[data-pf]', side).forEach((i) => i.onkeydown = (e) => { if (e.key === 'Enter') apply(); });
   const pa = $('#pAdd', side); if (pa) pa.onclick = () => { const ps = readParts(); ps.push({ name: 'Gornji dio', floors: 1, heights: [3], inset: { g: 2, d: 2, dl: 2, l: 2 } }); const n = setObjekt(null, { parts: ps }); after(n, 'Dodan je uvučeni gornji dio: upiši mu etaže i uvlake.'); };
   $$('[data-bkadd]', side).forEach((b) => b.onclick = () => { const ps = readParts(); ps[+b.dataset.bkadd].balconies.push({ side: 'dolje', x0: 0.1, x1: 0.4, d: 1.5, rail: 'staklo', floors: [] }); const n = setObjekt(null, { parts: ps }); after(n, 'Dodan je balkon: upiši mu stranu, položaj i istak.'); });
   $$('[data-bkdel]', side).forEach((b) => b.onclick = () => { const [pi, bi] = b.dataset.bkdel.split(':').map(Number), ps = readParts(); ps[pi].balconies.splice(bi, 1); const n = setObjekt(null, { parts: ps }); after(n, 'Balkon je uklonjen.'); });
   $$('[data-bf]', side).forEach((x) => { if (x.tagName === 'SELECT') x.onchange = () => apply(); else x.onkeydown = (e) => { if (e.key === 'Enter') apply(); }; });
   $$('[data-pdel]', side).forEach((b) => b.onclick = () => { const ps = readParts(); ps.splice(+b.dataset.pdel, 1); const n = setObjekt(null, { parts: ps }); after(n, 'Dio zgrade je uklonjen.'); });
-  const apply = () => { const d = {}; $$('[data-dm]', side).forEach((i) => { const v = parseNum(i.value); if (v != null) d[i.dataset.dm] = v; }); if (P.modelType === 'ai' && P.modelSpec) { d.parts = readParts(); d.sides = $$('[data-fs]', side).map((x) => x.value); } const n = setObjekt(null, d), c = curDims(); after(n, `Dimenzije: ${fq(c.W)} × ${fq(c.D)} m, ${MD.etaze(c.floors)}, etaža ${fq(c.storeyH)} m.`); };
+  const apply = () => { const d = {}; $$('[data-dm]', side).forEach((i) => { const v = LEN_DIM.has(i.dataset.dm) ? uLenRd(i.value) : parseNum(i.value); if (v != null) d[i.dataset.dm] = v; }); if (P.modelType === 'ai' && P.modelSpec) { d.parts = readParts(); d.sides = $$('[data-fs]', side).map((x) => x.value); } const n = setObjekt(null, d), c = curDims(); after(n, `Dimenzije: ${fq(c.W)} × ${fq(c.D)} m, ${MD.etaze(c.floors)}, etaža ${fq(c.storeyH)} m.`); };
   $('#dmApply', side).onclick = apply;
   $$('[data-fs]', side).forEach((x) => x.onchange = apply);
   const am = $('#dmAiModel', side); if (am) am.onclick = () => aiBuildModel();
@@ -2123,7 +2147,7 @@ function show3dInfo(part, pt, snap) {
   const def = PARTS3D[part], its = ITEMS().filter(def.f), sum = its.reduce((a, i) => a + (i.qty || 0) * (i.price || 0), 0);
   box.hidden = false;
   box.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b>${esc(def.n)}</b><span class="spacer"></span><button class="icon-btn" id="v3dInfoX" aria-label="Zatvori">×</button></div>${card}
-  ${its.length ? `<table>${its.map((i) => `<tr><td>${esc(i.desc)} ${i.status === 'ai' ? '<span class="pill ai">AI</span>' : ''}</td><td class="n">${fq(i.qty)} ${esc(i.unit)}</td><td class="n">${i.price ? nf2.format((i.qty || 0) * i.price) + ' €' : '–'}</td></tr>`).join('')}</table>
+  ${its.length ? `<table>${its.map((i) => `<tr><td>${esc(i.desc)} ${i.status === 'ai' ? '<span class="pill ai">AI</span>' : ''}</td><td class="n">${uQty(i.qty, i.unit)} ${esc(uUnit(i.unit))}</td><td class="n">${i.price ? nf2.format((i.qty || 0) * i.price) + ' €' : '–'}</td></tr>`).join('')}</table>
   <div style="display:flex;justify-content:space-between"><span class="note">${its.length} stavki</span><b>${sum ? eur(sum) + ' bez PDV-a' : 'cijene nisu upisane'}</b></div>` : '<p class="note">U troškovniku još nema stavki za ovaj dio.</p>'}
   <div style="display:flex;gap:6px;flex-wrap:wrap">${def.bk ? '<button class="btn small primary" id="v3dOpt">Promijeni izvedbu</button>' : ''}<button class="btn small" id="v3dGoT">Otvori u troškovniku</button><button class="btn small ai" id="v3dAskAi">Pitaj AI</button></div>`;
   const bo = $('#v3dOpt'); if (bo) bo.onclick = () => { sideTab = 'izvedba'; openGrp.add(def.bk); renderSide3d(); const d = $(`details.ogrp[data-g="${def.bk}"]`); if (d) d.scrollIntoView({ block: 'nearest' }); };
@@ -2183,7 +2207,7 @@ function itemsForAi() {
 function systemPrompt() {
   const t = totals();
   return `Ti si AI asistent u građevinskom programu za izradu troškovnika i ugovora (Hrvatska, EU). Korisnik je ${role === 'izvodjac' || isTrade() ? 'IZVOĐAČ radova (upisuje jedinične cijene, radi ponudu i ugovor)' : 'PROJEKTANT (radi opise stavki i količine, projektantski troškovnik)'}.
-${LANG === 'en' ? 'Odgovaraj kratko, NA ENGLESKOM (korisnik koristi englesko sučelje): i odgovore i opise stavki, obrazloženja i tekst ugovora piši na engleskom, s jedinicama ea, LS, set umjesto kom, paušal, kompl.' : 'Odgovaraj kratko, na hrvatskom.'} Kad korisnik traži promjenu troškovnika (dodaj, promijeni, obriši, cijena, faza), ODMAH je napravi alatima, a u odgovoru kratko reci što si napravio. Sve što ti dodaš ili promijeniš ostaje označeno kao AI prijedlog dok korisnik ne potvrdi.
+${LANG === 'en' ? 'Odgovaraj kratko, NA ENGLESKOM (korisnik koristi englesko sučelje): i odgovore i opise stavki, obrazloženja i tekst ugovora piši na engleskom, s jedinicama ea, LS, set umjesto kom, paušal, kompl.' : 'Odgovaraj kratko, na hrvatskom.'}${US ? ' Korisnik koristi AMERIČKE JEDINICE: u odgovorima piši duljine u stopama i inčima, površine u sq ft, obujme u cu yd. Alati i podaci su uvijek metrički: vrijednosti koje dobiješ od alata su u m, m², m³, a alatima šalješ metričke vrijednosti (1 ft = 0,3048 m, 1 in = 0,0254 m, 1 sq ft = 0,0929 m², 1 cu yd = 0,7646 m³; cijena po cu yd × 1,308 = cijena po m³).' : ''} Kad korisnik traži promjenu troškovnika (dodaj, promijeni, obriši, cijena, faza), ODMAH je napravi alatima, a u odgovoru kratko reci što si napravio. Sve što ti dodaš ili promijeniš ostaje označeno kao AI prijedlog dok korisnik ne potvrdi.
 Pravila: količine računaj iz podataka s nacrta (kote, površine, sastavi slojeva) i UVIJEK upiši obrazloženje izračuna u polje "obrazlozenje". Ako podatak ne možeš pouzdano odrediti, upiši količinu 0 i u obrazloženju reci kako je izmjeriti. Ne izmišljaj: jasno razlikuj izračun od procjene. Cijene su u EUR bez PDV-a (PDV 25 %). Ne obećavaj pravnu valjanost ugovora.
 Vrste radova (grupa): ${GROUPS.map((g) => g.id + ' = ' + g.n).join('; ')}.
 Faze: ${P.phases.map((p) => p.id + ' = ' + p.n).join('; ')}.${isTrade() ? `\nVRSTA PROGRAMA: ${TM().n.toUpperCase()}. Korisnik je: ${TM().tko}. Radi ponudu samo za svoju struku. Nove stavke stavljaj samo u skupine ${TM().groups.join(', ')}; ostale stavke projekta se u ovoj vrsti ne prikazuju i ne zbrajaju. Ugovor: ${TM().ugovor}.` : ''}
@@ -2418,7 +2442,7 @@ async function onJsonFile(file) {
 // Kad program ne radi unutar claude.ai, a poslužitelj poznaje prijavljenog korisnika (/api/me), podaci se spremaju
 // po korisniku na poslužitelj. Sučelje je isto kao cap.db/cap.assets/cap.dl/cap.dict pa ostatak programa ne zna razliku.
 let WEB = null;
-const APP_V = '0.30'; // ista vrijednost kao APP_V u server/worker.js
+const APP_V = '0.31'; // ista vrijednost kao APP_V u server/worker.js
 // Otvorena kartica ne smije ostati na staroj inačici: kad poslužitelj javi noviju, program spremi rad i sam se osvježi.
 // Isto tako, ako je AI u međuvremenu uključen na poslužitelju, uključuje se i ovdje bez ponovne prijave.
 let webChecking = false;
@@ -2521,6 +2545,7 @@ async function initCaps() {
 async function boot() {
   watchDom(); // u drugom jeziku prevodi sve što se pojavi na ekranu (na hrvatskom ne radi ništa)
   const lsel = $('#langSel'); if (lsel) { lsel.value = LANG; lsel.onchange = () => { flushSave(); setLang(lsel.value); }; }
+  const usel = $('#unitSel'); if (usel) { usel.hidden = LANG === 'hr'; usel.value = US ? 'us' : 'si'; usel.onchange = () => { flushSave(); setUnits(usel.value); }; } // američke jedinice nude se uz jezik koji nije hrvatski
   $$('.tabs [data-view]').forEach((b) => b.onclick = () => showView(b.dataset.view));
   $('#roleP').onclick = () => setRole('projektant'); $('#roleI').onclick = () => setRole('izvodjac');
   $('#modeSel').innerHTML = allowedModes().map((k) => `<option value="${k}">${esc(MODES[k].n)}</option>`).join('');

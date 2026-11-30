@@ -43,8 +43,27 @@ const out = execFileSync(process.execPath, ['--input-type=module', '-e', `
 const res = JSON.parse(out.trim().split('\n').pop());
 assert.deepEqual(res.bad, [], 'neprevedeni podaci na engleskom:\n' + res.bad.join('\n'));
 
+// 3b. američke jedinice (engleski + gp.units = us): pretvorba teksta, upis duljina, opisi stavki, dubina iskopa
+{ const outU = execFileSync(process.execPath, ['--input-type=module', '-e', `
+  const I = await import(${JSON.stringify(join(root, 'web/i18n.js'))}), MD = await import(${JSON.stringify(join(root, 'web/model.js'))});
+  const fs = await import('node:fs'); const bad = [], eq = (a, b, m) => { if (a !== b) bad.push((m || '') + ' očekivano „' + b + '”, dobiveno „' + a + '”'); }, near = (a, b, m) => { if (!(Math.abs(a - b) < 1e-3)) bad.push(m + ': ' + a + ' ≠ ' + b); };
+  eq(I.US, true); eq(I.ftin(1.73), "5' 8\\""); eq(I.ftin(0.6096), "2'"); eq(I.ftin(0.1), '4"'); eq(I.uUnit('m³'), 'cu yd'); eq(I.uUnitRd('CY'), 'm³'); near(I.uFac('m³'), 1.30795, 'cu yd'); near(I.uFac('m²'), 10.7639, 'sq ft');
+  eq(I.uText('112.43 m³'), '147 cu yd'); eq(I.uText('74.95 m²'), '807 sq ft'); eq(I.uText('depth 1.5 m'), "depth 4' 11\\""); eq(I.uText('10 × 8 m, storey 2.9 m'), "32' 10\\" × 26' 3\\", storey 9' 6\\""); eq(I.uText('25×25 cm'), '9.8×9.8 in'); eq(I.uText('d=30 cm'), 'd=11.8 in');
+  eq(I.uText('Machine excavation · 8.5 €/m³'), 'Machine excavation · 6.5 €/cu yd'); eq(I.uText('Width (m)'), 'Width (ft)'); eq(I.uText('m³'), 'cu yd'); eq(I.uText('C25/30, DN 100, 200 g/m², 30/50 mm, 1,055.70 €'), 'C25/30, DN 100, 200 g/m², 30/50 mm, 1,055.70 €');
+  near(I.rdLen("5' 8\\""), 1.7272, 'ft in'); near(I.rdLen('5 ft 8 in'), 1.7272, 'ft in riječima'); near(I.rdLen('68 in'), 1.7272, 'in'); near(I.rdLen('6'), 1.8288, 'broj = stope'); near(I.rdLen('1.73 m'), 1.73, 'metri s oznakom'); eq(I.rdLen('abc'), null);
+  const km = MD.autoModel('kuca', { W: 10, D: 8, floors: 1 });
+  for (const it of MD.buildItems(km, MD.DEFAULT_BUILD, { d: 1.73, sl: 0.3, dren: true })) { if (/\\d\\s*(m|cm)(?![\\w²³])/.test(it.desc)) bad.push('metrička mjera u opisu: ' + it.desc); if (!['m', 'm²', 'm³', 'kg', 'ea', 'LS', 'set', 'h', 't'].includes(it.unit)) bad.push('jedinica: ' + it.unit); }
+  const src = fs.readFileSync(${JSON.stringify(join(root, 'web/app.js'))}, 'utf8'), a = src.indexOf('const BROJ = {'), b = src.indexOf('function parseNum(v)', a);
+  const pd = new Function('US', 'rdLen', src.slice(a, b) + '; return parseDubina;')(true, I.rdLen), ft = 0.3048, inch = 0.0254;
+  for (const [t, e] of [["5' 8\\"", 5 * ft + 8 * inch], ['five feet eight inches', 5 * ft + 8 * inch], ['six feet', 6 * ft], ['6', 6 * ft], ['68 in', 68 * inch], ['five and a half feet', 5.5 * ft], ['five foot eight', 5 * ft + 8 * inch], ['1.73 m', 1.73], ['five or six feet', null], ['hello', null]]) { const v = pd(t); if (e === null ? v !== null : !(Math.abs(v - e) < 1e-3)) bad.push('dubina „' + t + '” → ' + v); }
+  console.log(JSON.stringify({ bad }));
+`], { env: { ...process.env, BIS_LANG: 'en', BIS_UNITS: 'us' }, encoding: 'utf8' });
+  const r = JSON.parse(outU.trim().split('\n').pop()); assert.deepEqual(r.bad, [], 'američke jedinice:\n' + r.bad.join('\n')); }
+// na hrvatskom i na engleskom s metričkim jedinicama pretvorba ne radi ništa
+{ const { uText, US, uUnit, uFac } = await import('../web/i18n.js'); assert.equal(US, false); assert.equal(uText('10 × 8 m'), '10 × 8 m'); assert.equal(uUnit('m³'), 'm³'); assert.equal(uFac('m³'), 1); }
+
 // 4. povratak s engleskog na hrvatski za tekstove koje je upisao program
 { const { reverseOf } = await import('../web/i18n.js'); const back = await reverseOf('en');
   assert.equal(back('Haul-off of surplus material to a disposal site'), 'Odvoz viška materijala na deponiju'); assert.equal(back('LS'), 'paušal');
   assert.equal(back('Building perimeter 12.5 m.'), 'Opseg objekta 12,5 m.'); assert.equal(back('Text typed by the user'), 'Text typed by the user'); }
-console.log(`jezik: sve provjere prolaze (${Object.keys(D).length} prijevoda, ${res.n} kombinacija izvedbe na engleskom bez hrvatskog teksta)`);
+console.log(`jezik i jedinice: sve provjere prolaze (${Object.keys(D).length} prijevoda, ${res.n} kombinacija izvedbe na engleskom, američke jedinice)`);

@@ -31,7 +31,7 @@ assert.deepEqual(MD.buildItems(km, MD.DEFAULT_BUILD).filter((i) => i.slot === 'i
 
 // 6. dubina iz upisa ili govora
 const src = fs.readFileSync(join(root, 'web/app.js'), 'utf8'), a = src.indexOf('const BROJ = {'), b = src.indexOf('function parseNum(v)', a);
-const parseDubina = new Function(src.slice(a, b) + '; return parseDubina;')();
+const parseDubina = new Function('US', 'rdLen', src.slice(a, b) + '; return parseDubina;')(false, null); // metričke jedinice (američke provjerava tests/i18n.test.mjs)
 const T = [['1,73', 1.73], ['1.73', 1.73], ['1,73 m', 1.73], ['1.73m', 1.73], ['173 cm', 1.73], ['173cm', 1.73], ['173', 1.73], ['2', 2], ['2 m', 2], ['dva metra', 2], ['metar', 1], ['jedan metar', 1], ['metar i pol', 1.5], ['metar i po', 1.5], ['dva i pol', 2.5], ['2 metra i pol', 2.5], ['pola metra', 0.5],
   ['metar i 73', 1.73], ['metar sedamdeset tri', 1.73], ['metar i sedamdeset i tri', 1.73], ['jedan metar i sedamdeset tri centimetra', 1.73], ['1 m 73', 1.73], ['2 m 30 cm', 2.3], ['dva osamdeset', 2.8], ['jedan zarez sedam', 1.7], ['1 zarez 73', 1.73], ['tri metra', 3], ['dubina iskopa metar i pol', 1.5], ['iskop 2 metra', 2], ['Dubina je 1,73 metra.', 1.73], ['osamdeset centimetara', 0.8], ['80 cm', 0.8], ['0,8', 0.8], ['15', 15], ['16', 0.16], ['metar i dvadeset', 1.2], ['dva metra i pet centimetara', 2.05],
   ['', null], ['bok', null], ['metar ili dva', null], ['1,7 3', null]];

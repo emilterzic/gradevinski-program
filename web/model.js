@@ -1,5 +1,5 @@
 // Model objekta i izvedba: čisti podaci i geometrija (bez three.js), da ih koriste i 3D prikaz i troškovnik.
-import { t as tx, T as TX, LOCALE } from './i18n.js'; // opisi stavki su podaci: prevode se pri nastanku (tx, TX)
+import { t as tx, T as TX, LOCALE, uText } from './i18n.js'; // opisi stavki su podaci: prevode se pri nastanku (tx, TX)
 // Tlocrt: x udesno, z prema dolje (kao na nacrtu); y = visina. Sve u metrima.
 // Cijene u katalogu su OKVIRNE tržišne cijene (EUR bez PDV-a, Hrvatska 2026.) i uvijek čekaju potvrdu korisnika.
 // Provjera statike je INFORMATIVNA (pravila za omeđeno ziđe); konstrukciju dokazuje ovlašteni inženjer.
@@ -631,7 +631,7 @@ export function applyBuild(m, b) {
 export function buildItems(m, b, isk) {
   b = normBuild(b);
   const mm = applyBuild({ ...m }, b), Q = quantities(mm), S = serklazi(mm), out = [];
-  const add = (slot, key, group, phase, desc, unit, qty, price, basis, opt) => out.push({ slot, key, group, phase, desc: tx(desc), unit: tx(unit), qty: r2(qty), price, basis: tx(basis), opt });
+  const add = (slot, key, group, phase, desc, unit, qty, price, basis, opt) => out.push({ slot, key, group, phase, desc: uText(tx(desc)), unit: tx(unit), qty: r2(qty), price, basis: tx(basis), opt }); // mjere u opisu idu u odabranim jedinicama; obrazloženje ostaje metričko (prikaz ga pretvara)
   // iskop
   const tlo = optOf('tlo', b.tlo), F = foundationQ(mm, b.temelji, Q), oi = b.tlo;
   const pit = pitGeom(mm, isk);

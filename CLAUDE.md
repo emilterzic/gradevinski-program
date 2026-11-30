@@ -150,4 +150,13 @@
   `relang()` ih pri otvaranju prebaci na jezik sučelja (natrag na hrvatski preko `reverseOf`), a tekst korisnika ne dira.
   Upute AI-ju ostaju na hrvatskom; asistent odgovara jezikom sučelja. Novi tekst sučelja: dodati prijevod u `web/lang/en.js`
   (popis neprevedenog: `python3 tools/i18n/extract.py web/app.js web/index.html web/model.js`). Test: `node tests/i18n.test.mjs`.
-  Engleski zasad znači samo jezik: jedinice su metričke, cijene u eurima, ugovor po hrvatskom pravu, AI čita metričke nacrte.
+  Engleski znači jezik (i po izboru američke jedinice, v0.31): cijene su u eurima, ugovor po hrvatskom pravu, AI čita metričke nacrte.
+- Jedinice (v0.31): podaci su UVIJEK metrički (model, `P.iskop`, `items[].qty/price/unit`, izvoz JSON); američke jedinice su samo
+  prikaz i upis. Izbor `#unitSel` (skriven na hrvatskom), `gp.units` 'si' | 'us', zastavica `US` u `web/i18n.js` (uz hrvatski uvijek
+  false; u testu `BIS_UNITS=us`). Prikaz teksta: `uText()` (m → ft-in, m² → sq ft, m³ → cu yd, cm → in, €/m³ → €/cu yd) radi u
+  `watchDom`, `trHtml` i u `add()` opisa stavki; ne dira poruke korisnika (`.msg.user`) ni `[data-nounit]`. Polja: količina `uQty` /
+  `uQtyRd`, jedinična cijena `uPrc` / `uPrcRd`, duljina `uLenIn` / `uLenRd` (`rdLen` čita 5' 8", 5 ft 8 in, 68 in; broj bez oznake =
+  stope; „m”/„cm” uvijek metrički), jedinica `uUnit` / `uUnitRd`. `parseDubina` u američkim jedinicama čita stope i inče (i riječima).
+  `P.units` = jedinice u kojima su upisani opisi stavki; `reunit()` ih pri otvaranju i promjeni izbora složi ponovo iz utora.
+  Tekst bez slova (npr. „1:1,5”) `watchDom` preskače: takav se prevodi na izvoru s `tx()`. Novo polje s mjerom mora ići kroz te
+  pomoćne funkcije, nikad vlastito množenje. Test: dio 3b u `tests/i18n.test.mjs`.
