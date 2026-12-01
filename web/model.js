@@ -404,16 +404,28 @@ export function offsetPoly(m, d) {
 // Prateći radovi koje firma uključuje po potrebi: sl = debljina šljunčanog nasipa na dnu (m, 0 = nema),
 // zat = zatrpavanje prostora između objekta i stranica jame, dren = drenaža po opsegu objekta.
 export const ISKOP_LIM = { d: [0.05, 15], rp: [0, 3], n: [0, 2], sl: [0, 2] };
+// tla: vrste tla koje je upisao korisnik (najviše 8): {n naziv, p cijena iskopa €/m³ ili null, v količina m³ ili null = ostatak jame}
+const num2 = (v, min) => (v !== null && v !== '' && isFinite(+v) && +v >= min ? Math.round(+v * 1e4) / 1e4 : null); // 4 decimale: upis u američkim jedinicama se vraća točno (100 cu yd ostaje 100)
+export function normTla(a) { return (Array.isArray(a) ? a : []).slice(0, 8).filter((s) => s && typeof s === 'object').map((s) => ({ n: String(s.n ?? '').trim().slice(0, 60), p: num2(s.p, 0), v: num2(s.v, 0.01) })); }
 export function normIskop(x) {
   if (!x || !(+x.d > 0)) return null;
+  const tla = normTla(x.tla);
   const cl = (v, [a, b], def) => (isFinite(+v) && v !== null && v !== '' ? Math.max(a, Math.min(b, +v)) : def);
   return { d: Math.round(cl(x.d, ISKOP_LIM.d, 1) * 100) / 100, rp: Math.round(cl(x.rp, ISKOP_LIM.rp, 0.5) * 100) / 100, n: Math.round(cl(x.n, ISKOP_LIM.n, 0) * 100) / 100,
-    sl: Math.round(cl(x.sl, ISKOP_LIM.sl, 0) * 100) / 100, zat: x.zat === undefined ? true : !!x.zat, dren: !!x.dren, ...(+x.rast >= 1 ? { rast: Math.min(2, +x.rast) } : {}) }; // rast: koeficijent rastresitosti koji je upisao korisnik (inače iz vrste tla)
+    sl: Math.round(cl(x.sl, ISKOP_LIM.sl, 0) * 100) / 100, zat: x.zat === undefined ? true : !!x.zat, dren: !!x.dren, ...(+x.rast >= 1 ? { rast: Math.min(2, +x.rast) } : {}), ...(tla.length ? { tla } : {}) }; // rast: koeficijent rastresitosti koji je upisao korisnik (inače iz vrste tla)
 }
 const polyA = (p) => Math.abs(p.reduce((s, v, i) => { const w = p[(i + 1) % p.length]; return s + v[0] * w[1] - w[0] * v[1]; }, 0)) / 2;
 const polyL = (p) => p.reduce((s, v, i) => { const w = p[(i + 1) % p.length]; return s + Math.hypot(w[0] - v[0], w[1] - v[1]); }, 0);
 // model iz nacrta s dvostrešnim ili jednostrešnim krovom i sljemenom vodoravno na nacrtu u 3D-u je zakrenut za 90° (sljeme ide po osi z)
 export const specRot = (a) => !!a && (a.roof === 'gable' || a.roof === 'mono') && a.ridgeDir === 'x';
+// Količine po vrstama tla: upisane količine vrijede kako su upisane; vrste bez količine dijele ostatak jame na jednake dijelove.
+// Ako sve vrste imaju količinu, a jama je veća, ostatak ide po odabranoj kategoriji tla (rest > 0).
+export function tlaSplit(V, tla) {
+  const L = normTla(tla); if (!L.length) return null;
+  const fixed = L.reduce((s, x) => s + (x.v || 0), 0), free = L.filter((x) => x.v == null).length, left = Math.max(0, V - fixed);
+  const q = L.map((x) => (x.v != null ? x.v : left / free));
+  return { L, q, fixed, rest: free ? 0 : left, over: fixed > V + 0.005 ? fixed - V : 0, total: q.reduce((s, v) => s + v, 0) + (free ? 0 : left) };
+}
 export function pitGeom(m, x) {
   const k = normIskop(x); if (!k || !m || !Array.isArray(m.fp) || m.fp.length < 3) return null;
   const f = { fp: m.fp }, off = (d) => (d > 0.001 ? offsetPoly(f, d) : m.fp.map((v) => [v[0], v[1]]));
@@ -548,6 +560,7 @@ function foundationQ(m, kind, Q) {
 // p = jedinična cijena glavne stavke, u = jedinica. Izvori raspona: javni cjenici izvođača 2026. (vidi README).
 export const OPT = {
   tlo: { n: 'Iskop: vrsta tla', opts: [
+    { id: 'k12', n: 'Laka zemlja I.–II. kategorije', note: 'Pijesak, humus, rahla zemlja', p: 6.5, u: 'm³', rast: 1.15, d: 'Strojni iskop lake zemlje I.–II. kategorije' },
     { id: 'k3', n: 'Zemlja III. kategorije', note: 'Strojni iskop bagerom', p: 8.5, u: 'm³', rast: 1.2, d: 'Strojni iskop zemlje III. kategorije' },
     { id: 'k45', n: 'Tvrdo tlo IV.–V. kategorije', note: 'Zbijena glina, lapor, trošna stijena', p: 14, u: 'm³', rast: 1.3, d: 'Strojni iskop tvrdog tla IV.–V. kategorije' },
     { id: 'k67', n: 'Stijena VI.–VII. kategorije', note: 'Hidraulični čekić (pikamer)', p: 24, u: 'm³', rast: 1.45, d: 'Strojni iskop stijene VI.–VII. kategorije hidrauličnim čekićem' },
@@ -637,14 +650,22 @@ export function applyBuild(m, b) {
 export function buildItems(m, b, isk) {
   b = normBuild(b);
   const mm = applyBuild({ ...m }, b), Q = quantities(mm), S = serklazi(mm), out = [];
-  const add = (slot, key, group, phase, desc, unit, qty, price, basis, opt) => out.push({ slot, key, group, phase, desc: uText(tx(desc)), unit: tx(unit), qty: r2(qty), price, basis: tx(basis), opt }); // mjere u opisu idu u odabranim jedinicama; obrazloženje ostaje metričko (prikaz ga pretvara)
+  const add = (slot, key, group, phase, desc, unit, qty, price, basis, opt, src) => out.push({ slot, key, group, phase, desc: uText(tx(desc)), unit: tx(unit), qty: r2(qty), price, basis: tx(basis), opt, ...(src ? { src } : {}) }); // src 'rucno': cijenu je upisao korisnik (ploča iskopa) // mjere u opisu idu u odabranim jedinicama; obrazloženje ostaje metričko (prikaz ga pretvara)
   // iskop
   const tlo = optOf('tlo', b.tlo), F = foundationQ(mm, b.temelji, Q), oi = b.tlo;
   const pit = pitGeom(mm, isk);
   if (pit) {
-    add('iskop', 'iskop', 'g02', 'iskop', TX`${tlo.d}, široki iskop građevinske jame dubine ${f2(pit.d)} m`, 'm³', pit.V, tlo.p, TX`Dno jame: tlocrt ${f2(pit.A0)} m²${pit.rp ? TX` + radni prostor ${f2(pit.rp)} m uz opseg` : ''} = ${f2(pit.Ab)} m²; ${pokosTxt(pit.n)}${pit.n ? TX`, vrh jame ${f2(pit.At)} m²` : ''}; dubina ${f2(pit.d)} m. Obujam u sraslom stanju.`, oi);
-    const kr = pit.rast || tlo.rast;
-    add('iskop', 'odvoz', 'g02', 'iskop', 'Odvoz viška materijala na deponiju', 'm³', pit.Vodvoz * kr, PRICE.odvoz, pit.zat && pit.Vzat > 0.005 ? `Iskop ${f2(pit.V)} m³ − ${f2(pit.Vzat)} m³ koji ostaje za zatrpavanje = ${f2(pit.Vodvoz)} m³ × ${f2(kr)} (rastresitost).` : `Iskop ${f2(pit.V)} m³ × ${f2(kr)} (rastresitost).`, oi);
+    const jama = TX`Dno jame: tlocrt ${f2(pit.A0)} m²${pit.rp ? TX` + radni prostor ${f2(pit.rp)} m uz opseg` : ''} = ${f2(pit.Ab)} m²; ${pokosTxt(pit.n)}${pit.n ? TX`, vrh jame ${f2(pit.At)} m²` : ''}; dubina ${f2(pit.d)} m. Obujam u sraslom stanju.`;
+    const sp = tlaSplit(pit.V, pit.tla);
+    if (!sp) add('iskop', 'iskop', 'g02', 'iskop', TX`${tlo.d}, široki iskop građevinske jame dubine ${f2(pit.d)} m`, 'm³', pit.V, tlo.p, jama, oi);
+    else {
+      // vrste tla koje je upisao korisnik: svaka je svoja stavka (ključ tlo1, tlo2…), s njegovom cijenom
+      sp.L.forEach((s, i) => add('iskop', 'tlo' + (i + 1), 'g02', 'iskop', TX`Iskop građevinske jame dubine ${f2(pit.d)} m – ${s.n || tx('vlastita vrsta tla')}`, 'm³', sp.q[i], s.p,
+        s.v != null ? TX`Količinu ${f2(s.v)} m³ upisao je korisnik (jama ukupno ${f2(pit.V)} m³).` : TX`Ostatak jame: ${f2(pit.V)} m³ − upisane količine ${f2(sp.fixed)} m³${sp.L.filter((x) => x.v == null).length > 1 ? tx(', podijeljeno na jednake dijelove') : ''}.`, oi, s.p != null ? 'rucno' : undefined));
+      if (sp.rest > 0.005) add('iskop', 'iskop', 'g02', 'iskop', TX`${tlo.d}, ostatak građevinske jame dubine ${f2(pit.d)} m`, 'm³', sp.rest, tlo.p, TX`Jama ${f2(pit.V)} m³ − upisane vrste tla ${f2(sp.fixed)} m³. ${jama}`, oi);
+    }
+    const Vi = sp ? sp.total : pit.V, Vo = Math.max(0, Vi - (pit.zat ? pit.Vzat : 0)), kr = pit.rast || tlo.rast; // odvoz: sve što je iskopano, bez materijala za zatrpavanje
+    add('iskop', 'odvoz', 'g02', 'iskop', 'Odvoz viška materijala na deponiju', 'm³', Vo * kr, PRICE.odvoz, pit.zat && pit.Vzat > 0.005 ? `Iskop ${f2(Vi)} m³ − ${f2(pit.Vzat)} m³ koji ostaje za zatrpavanje = ${f2(Vo)} m³ × ${f2(kr)} (rastresitost).` : `Iskop ${f2(Vi)} m³ × ${f2(kr)} (rastresitost).`, oi);
     if (pit.sl > 0) add('iskop', 'nasip', 'g02', 'iskop', `Nasip i nabijanje šljunka na dnu iskopa d=${Math.round(pit.sl * 100)} cm`, 'm³', pit.Vsl, PRICE.sljunak, `Dno jame ${f2(pit.Ab)} m² × ${f2(pit.sl)} m, u zbijenom stanju.`, oi);
     if (pit.zat && pit.Vzat > 0.005) add('iskop', 'zatrpavanje', 'g02', 'iskop', 'Zatrpavanje oko objekta materijalom iz iskopa uz nabijanje u slojevima', 'm³', pit.Vzat, null, TX`Jama ${f2(pit.V)} m³ − objekt ispod terena (tlocrt ${f2(pit.A0)} m² × ${f2(pit.d)} m)${pit.sl > 0 ? ' − šljunak izvan tlocrta' : ''}. Točan obujam ovisi o podrumu i temeljima: provjeri.`, oi);
     if (pit.dren) add('iskop', 'drenaza', 'g02', 'iskop', 'Drenaža oko temelja: drenažna cijev DN 100, geotekstil, šljunak', 'm', pit.per0, null, `Opseg objekta ${f2(pit.per0)} m.`, oi);

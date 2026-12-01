@@ -1,4 +1,4 @@
-// BIS program – v0.33
+// BIS program – v0.34
 // Nacrt (PDF + mjerenje) → stavke (AI prijedlog / ručno / izmjereno / potvrđeno) → troškovnik → ugovor, uz AI asistenta.
 import * as pdfjsLib from './lib/pdf.min.js';
 import * as MD from './model.js'; // model objekta, opcije izvedbe s okvirnim cijenama, količine, informativna statika
@@ -134,7 +134,7 @@ const phaseName = (id) => (P.phases.find((p) => p.id === id) || {}).n || id;
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms); }
 
 /* ---------- primjer projekta (iz priloženih nacrta) ---------- */
-function slotToItem(g) { return { id: uid(), group: g.group, desc: g.desc, unit: g.unit, qty: g.qty, price: g.price, priceSrc: g.price != null ? 'kat' : null, phase: g.phase, status: 'ai', qtyMode: 'manual', basis: g.basis, slot: g.slot, key: g.key, opt: g.opt }; }
+function slotToItem(g) { return { id: uid(), group: g.group, desc: g.desc, unit: g.unit, qty: g.qty, price: g.price, priceSrc: g.price != null ? g.src || 'kat' : null, phase: g.phase, status: 'ai', qtyMode: 'manual', basis: g.basis, slot: g.slot, key: g.key, opt: g.opt }; }
 function demoItems() {
   // K = okvirna tržišna cijena iz kataloga (čeka potvrdu kao i svaki AI prijedlog)
   const A = (group, desc, unit, qty, basis, phase, K, tag) => ({ id: uid(), group, desc, unit, qty, price: K ?? null, priceSrc: K != null ? 'kat' : null, phase: phase || groupOf(group).ph, status: 'ai', qtyMode: 'manual', basis, ...(tag || {}) });
@@ -959,7 +959,7 @@ function renderKrovPonuda() {
   $$('[data-kq]', W).forEach((b) => b.onclick = () => { const q = T.brze[+b.dataset.kq]; pushUndo(); krovAdd(q[0], q[1], tq(q[2], Q), 0, q[3]); again(); });
   $$('.kp-row [data-f]', W).forEach((inp) => inp.onchange = () => { const it = P.items.find((i) => i.id === inp.closest('.kp-row').dataset.id); if (!it) return; pushUndo(); const f = inp.dataset.f;
     if (f === 'desc') it.desc = inp.value.trim(); else if (f === 'unit') it.unit = uUnitRd(inp.value.trim()); else if (f === 'qty') { it.qty = uQtyRd(inp.value, it.unit) || 0; it.qtyMode = 'manual'; } else { it.price = uPrcRd(inp.value, it.unit) || null; it.priceSrc = it.price == null ? null : 'rucno'; cjenikLearn(it); } // 'rucno': cijenu koju je upisao korisnik izmjena dubine ili izvedbe ne smije vratiti na katalošku
-    it.status = 'rucno'; again(); });
+    it.status = 'rucno'; tlaSync(it, f); again(); });
   $$('[data-kdel]', W).forEach((b) => b.onclick = () => { pushUndo(); P.items = P.items.filter((i) => i.id !== b.dataset.kdel); again(); });
   const say = $('#kpSay', W), add = async () => { const txt = say.value.trim(); if (!txt) return; if (dictOn) cap.dict.stop().catch(() => {}); $('#kpAdd', W).disabled = true; const list = await krovParse(txt); if (list.length) { pushUndo(); list.forEach((q) => krovAdd(q.desc, q.unit, q.qty, q.price)); toast(`Dodano stavki: ${list.length}. Provjeri količine i cijene.`); again(); } else { $('#kpAdd', W).disabled = false; toast('Nisam prepoznao stavku. Upiši opis, količinu i cijenu.'); } };
   $('#kpAdd', W).onclick = add; say.onkeydown = (e) => { if (e.key === 'Enter') add(); };
@@ -1084,7 +1084,7 @@ function bindTroskovnik() {
     else if (f === 'price') { const n = uPrcRd(inp.value, it.unit); it.price = n; it.priceSrc = n === null ? null : 'rucno'; if (n) cjenikLearn(it); }
     else if (f === 'desc') { it.desc = inp.value; if (it.status === 'ai') it.status = 'rucno'; }
     else it[f] = inp.value;
-    touch();
+    tlaSync(it, f); touch();
     if (all || filters.onlyAi) return renderTroskovnik();
     setTimeout(() => { trRow(it); trSums(); }, 0);
   };
@@ -1145,6 +1145,12 @@ async function cjenikSave() {
     if (cap.db && cap.uid) { const col = cap.db.collection('data/users/' + cap.uid), n = Math.ceil(rows.length / 800); for (let i = 0; i < n; i++) await col.doc('cjenik_' + i).set({ rows: rows.slice(i * 800, (i + 1) * 800) }); await col.doc('cjenik').set({ n, count: rows.length, t: Date.now() }); }
     else localStorage.setItem('gp.cjenik', JSON.stringify(rows));
   } catch (e) { console.warn(e); toast('Cjenik nije spremljen. Pokušaj ponovno.'); }
+}
+// stavka ručno upisane vrste tla (utor iskop, ključ tlo1, tlo2…): cijena i količina upisane u ponudi ili troškovniku vraćaju se u P.iskop.tla,
+// da ih sljedeće preračunavanje jame ne vrati na staro
+function tlaSync(it, f) {
+  const m = it && it.slot === 'iskop' && /^tlo(\d+)$/.exec(it.key || ''), s = m && P.iskop && Array.isArray(P.iskop.tla) ? P.iskop.tla[+m[1] - 1] : null; if (!s) return;
+  if (f === 'price') s.p = it.price == null ? null : r4(it.price); else if (f === 'qty') s.v = it.qty > 0 ? r4(it.qty) : null;
 }
 function cjenikLearn(it) { if (!it || !(it.price > 0) || !it.desc) return; CJ.set(cjKey(it.desc), { d: it.desc, u: it.unit, p: it.price, g: it.group }); KAT_IDX = null; clearTimeout(cjTimer); cjTimer = setTimeout(cjenikSave, 1500); }
 function cjenikFor(desc) { return CJ.get(cjKey(desc)) || null; }
@@ -1490,10 +1496,11 @@ function applySlots(slots, force) {
       const o = old.find((i) => i.key === x.key), it = slotToItem(x);
       if (!o) return it;
       it.id = o.id; // izmjere na nacrtu ostaju vezane uz stavku
-      const mine = (o.status === 'rucno' || o.status === 'mjereno' || o.qtyMode === 'meas') && o.unit === x.unit;
+      const mine = !x.src && (o.status === 'rucno' || o.status === 'mjereno' || o.qtyMode === 'meas') && o.unit === x.unit; // vrste tla (x.src): količinu i cijenu nosi ploča iskopa (tlaSync), pa količina prati jamu
+      if (x.src && (o.status === 'rucno' || o.status === 'ok')) it.status = o.status;
       if (mine) { it.qty = o.qty; it.status = o.status; it.qtyMode = o.qtyMode; it.basis = o.basis; }
       else if (o.status === 'ok' && o.unit === x.unit && Math.abs((o.qty || 0) - x.qty) < 0.005) it.status = 'ok';
-      if (o.opt === x.opt) { if (o.priceSrc && o.priceSrc !== 'kat') { it.price = o.price; it.priceSrc = o.priceSrc; } else if (o.price == null && !o.priceSrc) { /* cijena obrisana ručno: ostaje okvirna */ } if (o.phase) it.phase = o.phase; }
+      if (o.opt === x.opt) { if (o.priceSrc && o.priceSrc !== 'kat' && !x.src) { it.price = o.price; it.priceSrc = o.priceSrc; } /* x.src: cijenu nosi ploča iskopa (vrste tla), ona je mjerodavna */ else if (o.price == null && !o.priceSrc) { /* cijena obrisana ručno: ostaje okvirna */ } if (o.phase) it.phase = o.phase; }
       return it;
     });
     const keep = new Set(fresh.map((f) => f.id));
@@ -1534,6 +1541,38 @@ function setIskop(patch, quiet) {
   return iskopQ();
 }
 let iskMore = false;
+// Vrsta tla i cijena iskopa: kategorija iz kataloga (P.build.tlo, ista odluka kao u Izvedbi) ili vlastite vrste tla korisnika
+// (P.iskop.tla: naziv, cijena po m³, količina; prazna količina = ostatak jame). Svaka vlastita vrsta je svoja stavka u ponudi.
+function tloHtml(g) {
+  const cur = MD.optOf('tlo', P.build.tlo), tla = MD.normTla(P.iskop?.tla), sp = MD.tlaSplit(g.V, tla), eu = `€/${uUnit('m³')}`;
+  const opt = (o) => `<option value="${o.id}" ${o.id === cur.id ? 'selected' : ''}>${esc(tx(o.n))} · ${fq(r2(uPrc(o.p, 'm³')))} ${eu}</option>`;
+  const row = (s, i) => `<div class="isk-tr" data-tla="${i}"><input data-tf="n" value="${esc(s.n)}" placeholder="Naziv tla, npr. glina" aria-label="Naziv tla" maxlength="60">
+      <button class="isk-x" type="button" data-tdel="${i}" aria-label="Ukloni vrstu tla" title="Ukloni vrstu tla">×</button>
+      <label><span>Cijena</span><input data-tf="p" inputmode="decimal" value="${s.p == null ? '' : fq(r2(uPrc(s.p, 'm³')))}" aria-label="Cijena iskopa po m³"><i>${eu}</i></label>
+      <label><span>Količina</span><input data-tf="v" inputmode="decimal" value="${s.v == null ? '' : uQty(s.v, 'm³')}" placeholder="${s.v == null && sp ? uQty(r2(sp.q[i]), 'm³') : ''}" aria-label="Količina u m³; prazno = ostatak jame"><i>${uUnit('m³')}</i></label></div>`;
+  const sum = !sp ? '' : sp.over ? `<p class="note isk-warn" role="status">${TX`Upisane količine (${fq(r2(sp.fixed))} m³) veće su od jame (${fq(r2(g.V))} m³). U ponudu idu upisane količine.`}</p>`
+    : sp.rest > 0.005 ? `<p class="note">${TX`Upisano ${fq(r2(sp.fixed))} m³ od ${fq(r2(g.V))} m³. Ostatak (${fq(r2(sp.rest))} m³) ide po odabranoj vrsti tla.`}</p>`
+    : `<p class="note">${TX`Cijela jama (${fq(r2(g.V))} m³) raspodijeljena je po upisanim vrstama tla. Prazna količina znači ostatak jame.`}</p>`;
+  return `<div class="isk-tlo"><label class="isk-l" for="iskTlo">Vrsta tla i cijena iskopa</label>
+    <select id="iskTlo">${MD.OPT.tlo.opts.map(opt).join('')}</select>
+    ${tla.length ? '' : `<p class="note"><span>${esc(tx(cur.note || ''))}</span>. <span>Cijena je okvirna: promijeni je u ponudi ili upiši vlastitu vrstu tla.</span></p>`}
+    ${tla.length ? `<div class="isk-l">Vlastite vrste tla</div>${tla.map(row).join('')}${sum}` : ''}
+    <button class="btn small" id="iskTlaAdd" type="button">+ Dodaj vlastitu vrstu tla</button></div>`;
+}
+function bindTlo(side) {
+  const sel = $('#iskTlo', side); if (!sel) return;
+  sel.onchange = () => { setBuild({ tlo: sel.value }); setIskop({}); renderSide3d(); toast(TX`Vrsta tla: ${tx(MD.optOf('tlo', sel.value).n)}.`); };
+  const cur = () => MD.normTla(P.iskop?.tla);
+  $('#iskTlaAdd', side).onclick = () => { const L = cur(); if (L.length >= 8) return toast('Najviše 8 vrsta tla.'); setIskop({ tla: [...L, { n: '', p: MD.optOf('tlo', P.build.tlo).p, v: null }] }); setTimeout(() => { const r = $$('.isk-tr', side); r[r.length - 1]?.querySelector('[data-tf="n"]')?.focus(); }, 0); };
+  $$('[data-tdel]', side).forEach((b) => b.onclick = () => { const L = cur(); L.splice(+b.dataset.tdel, 1); setIskop({ tla: L }); });
+  $$('.isk-tr [data-tf]', side).forEach((inp) => inp.onchange = () => {
+    const L = cur(), i = +inp.closest('.isk-tr').dataset.tla, f = inp.dataset.tf, v = inp.value.trim(); if (!L[i]) return;
+    if (f === 'n') L[i].n = v; else if (f === 'p') L[i].p = v === '' ? null : uPrcRd(v, 'm³'); else L[i].v = v === '' ? null : uQtyRd(v, 'm³');
+    if ((f === 'p' || f === 'v') && v !== '' && L[i][f] == null) { inp.classList.add('bad'); toast('Upiši broj, npr. 12,50.'); return; }
+    setIskop({ tla: L });
+  });
+  $$('.isk-tr input', side).forEach((inp) => inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+}
 function iskopHtml() {
   const x = MD.normIskop(P.iskop), g = iskopQ(), tlo = { rast: rastK() }, kam = (P.krov && +P.krov.kam) || 10;
   const POK = [[0, 'Okomito'], [0.5, '2:1'], [1, '1:1'], [1.5, tx('1:1,5')]]  /* bez slova: prevoditelj ekrana ga preskače, pa se prevodi ovdje */;
@@ -1545,6 +1584,7 @@ function iskopHtml() {
     ${g ? `<div class="isk-dims" aria-label="Mjere jame"><div><span>Širina (X)</span><b>${fq(r2(g.X))} m</b></div><div><span>Duljina (Y)</span><b>${fq(r2(g.Y))} m</b></div><div><span>Dubina (Z)</span><b>${fq(r2(g.Z))} m</b></div></div>
     <p class="note isk-dn"><span>${g.rect ? 'Mjere dna jame: tlocrt objekta i radni prostor sa svake strane.' : 'Mjere dna jame (najveća širina i duljina): tlocrt objekta i radni prostor sa svake strane.'}</span>${g.n > 0 ? ' <span>' + TX`Na vrhu, s pokosom: ${fq(r2(g.Xt))} × ${fq(r2(g.Yt))} m.` + '</span>' : ''}</p>
     <div class="isk-res"><div><span>Obujam iskopa</span><b>${fq(r2(g.V))} m³</b></div><div><span>Dno jame</span><b>${fq(r2(g.Ab))} m²</b></div><div><span>Odvoz, rastresito</span><b>${fq(r2(g.Vodvoz * tlo.rast))} m³</b></div><div><span>Tura kamiona (${fq(kam)} m³)</span><b>${Math.ceil(g.Vodvoz * tlo.rast / kam)}</b></div></div>
+    ${tloHtml(g)}
     <details class="isk-more" ${iskMore ? 'open' : ''}><summary>Radni prostor, pokos i prateći radovi</summary>
       <label class="isk-f">Radni prostor oko objekta <span><input id="iskRp" inputmode="decimal" value="${esc(uLenIn(g.rp))}"> m</span></label>
       <div class="isk-f"><span>Stranice jame</span><div class="seg">${POK.map(([n, l]) => `<button type="button" data-iskn="${n}" aria-pressed="${g.n === n}">${l}</button>`).join('')}</div></div>
@@ -1572,6 +1612,7 @@ function bindIskop(side) {
   el.addEventListener('dictfinal', () => { clearTimeout(tm); const at = el.value; tm = setTimeout(() => { if (!el.isConnected || el.value !== at) return; const v = parseDubina(at); if (v > 0) { cap.dict && cap.dict.stop().catch(() => {}); commit(v, 'izgovoreno „' + at.trim() + '”'); } }, 900); });
   $('#iskMic', side).onclick = (e) => { if (!dictOn) el.value = ''; dictToggle(el, e.currentTarget); };
   $$('[data-iskd]', side).forEach((b) => b.onclick = () => commit(+b.dataset.iskd));
+  bindTlo(side);
   const more = $('.isk-more', side); if (!more) return;
   more.ontoggle = () => { iskMore = more.open; };
   $('#iskRp', side).onchange = (e) => { const v = uLenRd(e.target.value); setIskop({ rp: v == null ? 0.5 : v }); };
@@ -2274,13 +2315,16 @@ function aiTools() {
         if (a.dimenzije) { const d = a.dimenzije, nd = { W: d.sirina, D: d.dubina, floors: d.etaze, storeyH: d.visinaEtaze, pitch: d.nagib, ov: d.prepust }; Object.keys(nd).forEach((k) => nd[k] == null && delete nd[k]); const n = setObjekt(null, nd); undoStack.pop(); { const c = curDims(); aiLog.push(`3D: dimenzije ${fq(c.W)} × ${fq(c.D)} m, etaža ${c.floors}, visina etaže ${fq(c.storeyH)} m` + (n ? ` (${n} stavki izvedbe preračunato)` : '')); } }
         if (a.boje && P.model) { Object.entries(a.boje).forEach(([k, v]) => { if (/^#[0-9a-f]{6}$/i.test(v)) P.model.colors[k] = v; }); aiLog.push('3D: boje ' + Object.keys(a.boje).join(', ')); }
         touch(); if (V && P.model) { if (V.model !== P.model) v3dBuild(); else V.setColors({}); if (view === '3d') renderSide3d(); } return P.model ? { ok: true, tip: P.modelType, dimenzije: curDims(), boje: P.model.colors } : { greska: '3D model još ne postoji: pošalji tip ili dimenzije, ili neka korisnik pokrene „AI: složi 3D model iz nacrta”.' }; } },
-    { name: 'iskop', description: 'Zemljani radovi: građevinska jama ispod objekta. dubina u metrima (npr. 1.73, točno kako je korisnik rekao); radniProstor = širina radnog prostora oko objekta u m; pokos = vodoravni pomak stranice po metru dubine (0 = okomito, 0.5 = 2:1, 1 = 1:1, 1.5 = 1:1,5); sljunak = debljina šljunčanog nasipa na dnu u m (0 = bez); zatrpavanje i drenaza true/false; ukloni: true briše jamu. Bez polja vraća trenutno stanje. Mijenja 3D prikaz jame i stavke iskopa, odvoza, nasipa, zatrpavanja i drenaže. Dubinu nikad ne pretpostavljaj: ako je korisnik nije rekao, pitaj.', inputSchema: { type: 'object', properties: { dubina: { type: 'number' }, radniProstor: { type: 'number' }, pokos: { type: 'number' }, sljunak: { type: 'number' }, zatrpavanje: { type: 'boolean' }, drenaza: { type: 'boolean' }, ukloni: { type: 'boolean' } } },
+    { name: 'iskop', description: 'Zemljani radovi: građevinska jama ispod objekta. dubina u metrima (npr. 1.73, točno kako je korisnik rekao); radniProstor = širina radnog prostora oko objekta u m; pokos = vodoravni pomak stranice po metru dubine (0 = okomito, 0.5 = 2:1, 1 = 1:1, 1.5 = 1:1,5); tlo = kategorija tla iz kataloga (k12 laka zemlja I.–II., k3 zemlja III., k45 tvrdo tlo IV.–V., k67 stijena VI.–VII., rucno ručni iskop); vrsteTla = vlastite vrste tla korisnika kao CIJELI popis koji zamjenjuje postojeći [{naziv, cijena_m3 (EUR po m³ bez PDV-a), kolicina_m3 (prazno = ostatak jame)}], [] briše popis; cijene i količine upiši samo kako ih je korisnik rekao; sljunak = debljina šljunčanog nasipa na dnu u m (0 = bez); zatrpavanje i drenaza true/false; ukloni: true briše jamu. Bez polja vraća trenutno stanje. Mijenja 3D prikaz jame i stavke iskopa, odvoza, nasipa, zatrpavanja i drenaže. Dubinu nikad ne pretpostavljaj: ako je korisnik nije rekao, pitaj.', inputSchema: { type: 'object', properties: { dubina: { type: 'number' }, radniProstor: { type: 'number' }, pokos: { type: 'number' }, tlo: { type: 'string', enum: MD.OPT.tlo.opts.map((o) => o.id) }, vrsteTla: { type: 'array', items: { type: 'object', properties: { naziv: { type: 'string' }, cijena_m3: { type: 'number' }, kolicina_m3: { type: 'number' } } } }, sljunak: { type: 'number' }, zatrpavanje: { type: 'boolean' }, drenaza: { type: 'boolean' }, ukloni: { type: 'boolean' } } },
       execute: (a = {}) => { if (!ensureModel()) return { greska: 'Za iskop treba tlocrt objekta: korisnik učitava nacrt ili zadaje dimenzije (alat model_3d).' };
         const patch = {}; if (a.dubina > 0) patch.d = a.dubina; if (a.radniProstor >= 0) patch.rp = a.radniProstor; if (a.pokos >= 0) patch.n = a.pokos; if (a.sljunak >= 0) patch.sl = a.sljunak; if (typeof a.zatrpavanje === 'boolean') patch.zat = a.zatrpavanje; if (typeof a.drenaza === 'boolean') patch.dren = a.drenaza;
-        if (!a.ukloni && !Object.keys(patch).length) { const g0 = iskopQ(); return g0 ? { dubina: g0.d, sirinaX_m: r2(g0.X), duljinaY_m: r2(g0.Y), vrhX_m: r2(g0.Xt), vrhY_m: r2(g0.Yt), radniProstor: g0.rp, pokos: g0.n, obujam_m3: r2(g0.V), dno_m2: r2(g0.Ab), zatrpavanje_m3: r2(g0.Vzat), sljunak_m3: r2(g0.Vsl) } : { stanje: 'dubina iskopa nije zadana' }; }
+        if (Array.isArray(a.vrsteTla)) patch.tla = a.vrsteTla.map((s) => ({ n: s?.naziv ?? '', p: s?.cijena_m3 ?? null, v: s?.kolicina_m3 ?? null }));
+        const tloId = a.tlo && MD.OPT.tlo.opts.some((o) => o.id === a.tlo) && a.tlo !== P.build.tlo ? a.tlo : null;
+        if (tloId && MD.normIskop(P.iskop)) { const bu = undoStack.length; setBuild({ tlo: tloId }); if (undoStack.length > bu) undoStack.pop(); aiLog.push(`⚙ izvedba: ${MD.OPT.tlo.n} → ${MD.optOf('tlo', tloId).n}`); if (!Object.keys(patch).length) { const g1 = iskopQ(); return { ok: true, tlo: MD.optOf('tlo', tloId).n, obujam_m3: r2(g1.V) }; } }
+        if (!a.ukloni && !Object.keys(patch).length) { const g0 = iskopQ(); return g0 ? { tlo: P.build.tlo + ' – ' + MD.optOf('tlo', P.build.tlo).n + ', ' + MD.optOf('tlo', P.build.tlo).p + ' €/m³', vrsteTla: MD.normTla(g0.tla).map((s, i) => ({ naziv: s.n, cijena_m3: s.p, kolicina_m3: s.v, uPonudi_m3: r2(MD.tlaSplit(g0.V, g0.tla).q[i]) })), dubina: g0.d, sirinaX_m: r2(g0.X), duljinaY_m: r2(g0.Y), vrhX_m: r2(g0.Xt), vrhY_m: r2(g0.Yt), radniProstor: g0.rp, pokos: g0.n, obujam_m3: r2(g0.V), dno_m2: r2(g0.Ab), zatrpavanje_m3: r2(g0.Vzat), sljunak_m3: r2(g0.Vsl) } : { stanje: 'dubina iskopa nije zadana' }; }
         if (!a.ukloni && !MD.normIskop(P.iskop) && !(patch.d > 0)) return { greska: 'Dubina iskopa nije zadana: pitaj korisnika za dubinu u metrima.' };
         const before = undoStack.length, g = setIskop(a.ukloni ? null : patch); if (undoStack.length > before) undoStack.pop(); // poništavanje ide preko AI koraka
-        aiLog.push(g ? `⛏ iskop: dubina ${fq(g.d)} m, ${MD.pokosTxt(g.n)}, obujam ${fq(r2(g.V))} m³` : '⛏ iskop uklonjen');
+        aiLog.push(g ? `⛏ iskop: dubina ${fq(g.d)} m, ${MD.pokosTxt(g.n)}, obujam ${fq(r2(g.V))} m³` : '⛏ iskop uklonjen'); if (g && patch.tla) aiLog.push(`⛏ vrste tla: ${MD.normTla(g.tla).length}`);
         return g ? { ok: true, dubina: g.d, sirinaX_m: r2(g.X), duljinaY_m: r2(g.Y), vrhX_m: r2(g.Xt), vrhY_m: r2(g.Yt), radniProstor: g.rp, pokos: g.n, obujam_m3: r2(g.V), dno_m2: r2(g.Ab), odvoz_m3: r2(g.Vodvoz * rastK()), zatrpavanje_m3: g.zat ? r2(g.Vzat) : 0, sljunak_m3: r2(g.Vsl), drenaza_m: g.dren ? r2(g.per0) : 0 } : { ok: true, uklonjeno: true }; } },
     { name: 'odaberi_izvedbu', description: 'Izvedba objekta: temelji, konstrukcija, krov, fasada, stolarija. Pošalji samo polja koja mijenjaš; bez polja vraća trenutno stanje. Mijenja 3D model i pripadne stavke troškovnika (okvirne cijene, AI prijedlog). Vrijednosti: ' + [...MD.BUILD_KEYS, 'seizmika'].map((k) => k + ': ' + MD.OPT[k].opts.map((o) => o.id + ' (' + o.n + ')').join(' | ')).join('; ') + '. Vraća odabir, okvirni trošak stavki izvedbe i informativnu provjeru statike.', inputSchema: { type: 'object', properties: Object.fromEntries([...MD.BUILD_KEYS, 'seizmika'].map((k) => [k, { type: 'string' }])) },
       execute: (a = {}) => { if (!ensureModel()) return { greska: '3D model još ne postoji. Korisnik ga slaže gumbom „AI: složi 3D model iz nacrta” u kartici 3D prikaz ili alatom model_3d (tip + dimenzije).' }; const patch = {}; [...MD.BUILD_KEYS, 'seizmika'].forEach((k) => { if (a[k] != null && MD.OPT[k].opts.some((o) => o.id === a[k])) patch[k] = a[k]; });
@@ -2476,7 +2520,7 @@ async function onJsonFile(file) {
 // Kad program ne radi unutar claude.ai, a poslužitelj poznaje prijavljenog korisnika (/api/me), podaci se spremaju
 // po korisniku na poslužitelj. Sučelje je isto kao cap.db/cap.assets/cap.dl/cap.dict pa ostatak programa ne zna razliku.
 let WEB = null;
-const APP_V = '0.33'; // ista vrijednost kao APP_V u server/worker.js
+const APP_V = '0.34'; // ista vrijednost kao APP_V u server/worker.js
 // Otvorena kartica ne smije ostati na staroj inačici: kad poslužitelj javi noviju, program spremi rad i sam se osvježi.
 // Isto tako, ako je AI u međuvremenu uključen na poslužitelju, uključuje se i ovdje bez ponovne prijave.
 let webChecking = false;

@@ -170,3 +170,10 @@
   pokosom) i `rect`. X i Y idu po nacrtu (X = vodoravno na nacrtu): kad je model iz nacrta u 3D-u zakrenut (`MD.specRot(spec)`,
   dvostrešni/jednostrešni krov sa sljemenom vodoravno), `iskopQ()` ih zamijeni i postavi `swap`. Ploča iskopa: tri pločice X/Y/Z;
   3D: kote X i Y na terenu uz stražnji i desni rub jame (kota dubine Z je na prednjem lijevom uglu), natpisi kratki (mjera dna).
+- Vrste tla (v0.34): kategorija iz kataloga je `P.build.tlo` (`MD.OPT.tlo`: k12 laka zemlja I.–II., k3, k45, k67, rucno), bira se i u
+  ploči iskopa (`tloHtml`/`bindTlo`, isto kao u Izvedbi). Vlastite vrste tla korisnika: `P.iskop.tla[{n, p €/m³, v m³ ili null}]`
+  (`MD.normTla`, najviše 8, 4 decimale). `MD.tlaSplit(V, tla)`: upisane količine vrijede kako su upisane, vrste bez količine dijele
+  ostatak jame, a ako sve imaju količinu i jama je veća, ostatak ide po kategoriji (stavka `iskop`). Svaka vlastita vrsta je stavka
+  ključa `tlo1`, `tlo2`… sa `src: 'rucno'` (priceSrc 'rucno'): ploča je mjerodavna, `applySlots` joj ne zadržava staru cijenu ni
+  količinu, a izmjena cijene ili količine u ponudi/troškovniku vraća se u ploču preko `tlaSync(it, f)`. Odvoz računa sve iskopano.
+  Alat asistenta `iskop`: `tlo` (id kategorije) i `vrsteTla` (cijeli popis). Test: `tests/iskop.test.mjs`.

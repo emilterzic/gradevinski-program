@@ -43,4 +43,23 @@ for (const [t, e] of T) { const v = parseDubina(t); if (e === null) assert.equal
   const g3 = MD.pitGeom(kuca, { d: 1.73, rp: 0.8 }); ok(g3.X, 11.6, 'X s radnim prostorom 0,8'); ok(g3.Z, 1.73, 'Z');
   const L = { fp: [[0, 0], [12, 0], [12, 4], [5, 4], [5, 10], [0, 10]] }, gL = MD.pitGeom(L, { d: 1, rp: 0.5 });
   ok(gL.X, 13, 'L-oblik X'); ok(gL.Y, 11, 'L-oblik Y'); assert.equal(gL.rect, false, 'L-oblik nije pravokutnik'); }
+// vrste tla: kategorija iz kataloga ili vlastite vrste korisnika (naziv, cijena po m³, količina; prazno = ostatak jame)
+{ const kuca = MD.autoModel('kuca', { W: 10, D: 8, floors: 1 }), ok = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-6, m + ': ' + a + ' ≠ ' + b);
+  const its = (isk, tlo) => MD.buildItems(kuca, { ...MD.DEFAULT_BUILD, ...(tlo ? { tlo } : {}) }, isk).filter((i) => i.slot === 'iskop'), V = MD.pitGeom(kuca, { d: 2 }).V;
+  for (const o of MD.OPT.tlo.opts) { const it = its({ d: 2 }, o.id).find((i) => i.key === 'iskop'); ok(it.price, o.p, 'cijena kategorije ' + o.id); ok(it.qty, Math.round(V * 100) / 100, 'obujam ' + o.id); }
+  assert.ok(MD.OPT.tlo.opts.some((o) => o.id === 'k12'), 'laka zemlja I.–II.');
+  // dvije vlastite vrste: upisana količina + ostatak
+  let L = its({ d: 2, tla: [{ n: 'Glina', p: 12, v: 100 }, { n: 'Stijena', p: 30 }] });
+  assert.deepEqual(L.filter((i) => /^tlo/.test(i.key)).map((i) => [i.key, i.qty, i.price, i.src]), [['tlo1', 100, 12, 'rucno'], ['tlo2', Math.round((V - 100) * 100) / 100, 30, 'rucno']]);
+  assert.ok(!L.some((i) => i.key === 'iskop'), 'bez stavke kategorije kad vlastite vrste pokrivaju cijelu jamu'); assert.ok(L.find((i) => i.key === 'tlo2').desc.includes('Stijena'));
+  // samo dio jame upisan: ostatak po kategoriji
+  L = its({ d: 2, tla: [{ n: 'Humus', p: 5, v: 30 }] }, 'k45'); ok(L.find((i) => i.key === 'iskop').qty, Math.round((V - 30) * 100) / 100, 'ostatak'); ok(L.find((i) => i.key === 'iskop').price, MD.optOf('tlo', 'k45').p, 'ostatak po kategoriji');
+  // više od jame: upisano vrijedi, odvoz raste
+  const sp = MD.tlaSplit(V, [{ n: 'Šljunak', p: 9, v: V + 50 }]); ok(sp.over, 50, 'višak'); ok(sp.total, V + 50, 'ukupno');
+  const od0 = its({ d: 2 }).find((i) => i.key === 'odvoz').qty, od1 = its({ d: 2, tla: [{ n: 'Šljunak', p: 9, v: V + 50 }] }).find((i) => i.key === 'odvoz').qty; assert.ok(od1 > od0, 'odvoz uz veću upisanu količinu');
+  // dvije vrste bez količine dijele ostatak
+  const s2 = MD.tlaSplit(100, [{ n: 'A', p: 1 }, { n: 'B', p: 2 }, { n: 'C', p: 3, v: 40 }]); assert.deepEqual(s2.q, [30, 30, 40]);
+  // čišćenje unosa: broj kao tekst, prazno, negativno, predugi naziv, najviše 8
+  assert.deepEqual(MD.normTla([{ n: ' Glina ', p: '12.5', v: '' }, { n: 'x'.repeat(80), p: -3, v: 0 }]), [{ n: 'Glina', p: 12.5, v: null }, { n: 'x'.repeat(60), p: null, v: null }]);
+  assert.equal(MD.normTla(Array(12).fill({ n: 'a' })).length, 8); assert.equal(MD.normIskop({ d: 2, tla: [] }).tla, undefined); }
 console.log(`iskop: sve provjere prolaze (jama, prateći radovi, ${T.length} primjera dubine)`);

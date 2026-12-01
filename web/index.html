@@ -254,6 +254,18 @@ table.recap tr.total td { font-weight: 700; border-bottom: 0; }
 .isk-u { font-size: 20px; font-weight: 600; }
 .isk-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
 .isk-chips .chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.isk-tlo { margin: 10px 0 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.isk-tlo select { width: 100%; margin: 4px 0; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 6px; font: inherit; }
+.isk-tr { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px 6px; align-items: center; margin: 6px 0; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.isk-tr > input[data-tf=n] { grid-column: 1 / 3; }
+.isk-tr input { width: 100%; min-width: 0; box-sizing: border-box; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; padding: 5px 6px; font: inherit; }
+.isk-tr input.bad { border-color: #d33; }
+.isk-tr label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 3px; min-width: 0; }
+.isk-tr label > span { grid-column: 1 / 3; font-size: 11px; color: var(--muted); }
+.isk-tr label i { font-style: normal; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.isk-tr .isk-x { grid-column: 3; grid-row: 1; background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 5px; width: 28px; height: 28px; cursor: pointer; font-size: 16px; line-height: 1; }
+.isk-tr .isk-x:hover { color: var(--ink); border-color: var(--ink); }
+.isk-warn { color: var(--ink); border-left: 3px solid #e08a00; padding-left: 6px; }
 .isk-dims { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 2px; }
 .isk-dims > div { background: var(--bg); border: 1px solid var(--accent); border-radius: 8px; padding: 6px 8px; min-width: 0; }
 .isk-dims span { display: block; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -410,7 +422,7 @@ td.pc .dot-ai, td.pc .dot-kat { position: absolute; left: 3px; top: 16px; margin
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><h1>BIS program</h1><small>v0.33</small></div>
+  <div class="brand"><h1>BIS program</h1><small>v0.34</small></div>
   <button class="proj-btn" id="projBtn" aria-haspopup="true"><span id="projName">Projekt</span> ▾</button>
   <div class="seg" role="group" aria-label="Uloga">
     <button id="roleP" aria-pressed="true">Projektant</button>
