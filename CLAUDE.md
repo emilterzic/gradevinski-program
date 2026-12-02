@@ -177,3 +177,11 @@
   ključa `tlo1`, `tlo2`… sa `src: 'rucno'` (priceSrc 'rucno'): ploča je mjerodavna, `applySlots` joj ne zadržava staru cijenu ni
   količinu, a izmjena cijene ili količine u ponudi/troškovniku vraća se u ploču preko `tlaSync(it, f)`. Odvoz računa sve iskopano.
   Alat asistenta `iskop`: `tlo` (id kategorije) i `vrsteTla` (cijeli popis). Test: `tests/iskop.test.mjs`.
+- Ručni iskop (v0.35): `P.iskop.obris` = ručno zadan obris DNA jame (uglovi u m, koordinate modela), `MD.normObris` (3–`OBRIS_MAX` 24
+  uglova, bez dvostrukih točaka, ≥ 1 m², ne siječe sam sebe – inače null). S obrisom `pitGeom` ne dodaje radni prostor (polje je
+  onemogućeno), pokos se dodaje na obris (`offsetPoly`), `manual: true`, `fits` = stane li tlocrt objekta u dno (upozorenje u ploči).
+  X/Y/Z u ploči su polja: X i Y preko `iskopXY()` rastežu dno oko središta (iz tlocrta nastaje obris), Z je dubina; „Vrati iskop po
+  tlocrtu” = `setIskop({ obris: null })`. Skica: `openSketch()` (tlocrt odozgo, mreža, privlačenje na uglove objekta i jame i na 5 cm,
+  Shift = vodoravno/okomito po većem pomaku, duljina uz miš, broj + Enter = točna duljina, klik na prvu točku/Enter/dvoklik zatvara,
+  Backspace/desni klik briše točku, Esc odustaje). Zakrenut model (swap) se u skici crta kako stoji na nacrtu: (u, v) = (z, −x).
+  Alat asistenta `iskop`: `sirinaX`, `duljinaY`, `poTlocrtu`. Test: `tests/iskop.test.mjs`.

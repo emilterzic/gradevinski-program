@@ -267,7 +267,19 @@ table.recap tr.total td { font-weight: 700; border-bottom: 0; }
 .isk-tr .isk-x:hover { color: var(--ink); border-color: var(--ink); }
 .isk-warn { color: var(--ink); border-left: 3px solid #e08a00; padding-left: 6px; }
 .isk-dims { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 2px; }
-.isk-dims > div { background: var(--bg); border: 1px solid var(--accent); border-radius: 8px; padding: 6px 8px; min-width: 0; }
+.isk-dims > div, .isk-dims > label { background: var(--bg); border: 1px solid var(--accent); border-radius: 8px; padding: 6px 8px; min-width: 0; display: block; }
+.isk-dims input { width: calc(100% - 16px); min-width: 0; box-sizing: border-box; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; font: 700 15px/1.2 inherit; font-variant-numeric: tabular-nums; }
+.isk-dims input.bad { border-color: #d33; }
+.isk-dims i { font-style: normal; font-size: 12px; color: var(--muted); margin-left: 3px; }
+.isk-act { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+.sk-wrap { position: fixed; inset: 0; z-index: 1000; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; }
+.sk-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.sk-hint { color: var(--muted); font-size: 13px; flex: 1 1 320px; }
+.sk-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.sk-stage { position: relative; flex: 1; min-height: 0; }
+.sk-cv { width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; outline: none; }
+.sk-tip { position: absolute; pointer-events: none; background: var(--panel); color: var(--ink); border: 1px solid var(--accent); border-radius: 6px; padding: 2px 7px; font: 600 13px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sk-bot { padding: 6px 12px; border-top: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 13px; min-height: 18px; }
 .isk-dims span { display: block; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .isk-dims b { font-size: 16px; color: var(--ink); font-variant-numeric: tabular-nums; }
 .isk-dn { margin: 2px 0 0; }
@@ -422,7 +434,7 @@ td.pc .dot-ai, td.pc .dot-kat { position: absolute; left: 3px; top: 16px; margin
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><h1>BIS program</h1><small>v0.34</small></div>
+  <div class="brand"><h1>BIS program</h1><small>v0.35</small></div>
   <button class="proj-btn" id="projBtn" aria-haspopup="true"><span id="projName">Projekt</span> ▾</button>
   <div class="seg" role="group" aria-label="Uloga">
     <button id="roleP" aria-pressed="true">Projektant</button>

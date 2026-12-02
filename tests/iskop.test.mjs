@@ -62,4 +62,17 @@ for (const [t, e] of T) { const v = parseDubina(t); if (e === null) assert.equal
   // čišćenje unosa: broj kao tekst, prazno, negativno, predugi naziv, najviše 8
   assert.deepEqual(MD.normTla([{ n: ' Glina ', p: '12.5', v: '' }, { n: 'x'.repeat(80), p: -3, v: 0 }]), [{ n: 'Glina', p: 12.5, v: null }, { n: 'x'.repeat(60), p: null, v: null }]);
   assert.equal(MD.normTla(Array(12).fill({ n: 'a' })).length, 8); assert.equal(MD.normIskop({ d: 2, tla: [] }).tla, undefined); }
+// ručno skiciran obris dna jame: zamjenjuje tlocrt + radni prostor; provjera ispravnosti; pokos se dodaje na obris; stane li objekt
+{ const kuca = MD.autoModel('kuca', { W: 10, D: 8, floors: 1 }), ok = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-6, m + ': ' + a + ' ≠ ' + b);
+  const sq = [[-2, -2], [12, -2], [12, 10], [-2, 10]];
+  let g = MD.pitGeom(kuca, { d: 2, rp: 1, obris: sq }); ok(g.X, 14, 'X obrisa'); ok(g.Y, 12, 'Y obrisa'); ok(g.Ab, 168, 'dno'); ok(g.V, 336, 'obujam'); assert.equal(g.manual, true); assert.equal(g.fits, true); assert.equal(g.rp, 1, 'radni prostor ostaje zapisan, ali se ne dodaje');
+  g = MD.pitGeom(kuca, { d: 2, n: 1, obris: sq }); ok(g.Xt, 18, 'vrh s pokosom'); ok(g.V, 2 / 6 * (168 + 4 * 16 * 14 + 18 * 16), 'prizmoidna formula');
+  const L = [[-1, -1], [11, -1], [11, 4], [20, 4], [20, 12], [-1, 12]]; g = MD.pitGeom(kuca, { d: 1.5, obris: L }); ok(g.Ab, 12 * 13 + 9 * 8, 'L-oblik dno'); assert.equal(g.rect, false); assert.equal(g.fits, true);
+  assert.equal(MD.pitGeom(kuca, { d: 1, obris: [[2, 2], [6, 2], [6, 5], [2, 5]] }).fits, false, 'premala jama: objekt ne stane');
+  assert.equal(MD.normObris([[0, 0], [10, 0], [0, 10], [10, 10]]), null, 'obris koji siječe sam sebe'); assert.equal(MD.normObris([[0, 0], [1, 0], [0.5, 0.5]]), null, 'premalen');
+  assert.equal(MD.normObris([[0, 0], [5, 0]]), null, 'premalo točaka'); assert.equal(MD.normObris('x'), null);
+  assert.deepEqual(MD.normObris([[0, 0], [5, 0], [5, 0], [5, 5], [0, 5], [0, 0]]), [[0, 0], [5, 0], [5, 5], [0, 5]], 'dvostruke točke i zatvaranje');
+  assert.equal(MD.normObris(Array.from({ length: 40 }, (_, i) => [10 * Math.cos(i / 40 * 6.283), 10 * Math.sin(i / 40 * 6.283)])).length, MD.OBRIS_MAX, 'najviše uglova');
+  ok(MD.pitGeom(kuca, { d: 2, obris: null }).V, MD.pitGeom(kuca, { d: 2 }).V, 'bez obrisa po tlocrtu');
+  assert.ok(MD.inPoly(sq, [0, 0]) && MD.inPoly(sq, [-2, 5]) && !MD.inPoly(sq, [13, 0]), 'točka u poligonu'); }
 console.log(`iskop: sve provjere prolaze (jama, prateći radovi, ${T.length} primjera dubine)`);

@@ -1,4 +1,4 @@
-// BIS program – v0.34
+// BIS program – v0.35
 // Nacrt (PDF + mjerenje) → stavke (AI prijedlog / ručno / izmjereno / potvrđeno) → troškovnik → ugovor, uz AI asistenta.
 import * as pdfjsLib from './lib/pdf.min.js';
 import * as MD from './model.js'; // model objekta, opcije izvedbe s okvirnim cijenama, količine, informativna statika
@@ -1559,6 +1559,139 @@ function tloHtml(g) {
     ${tla.length ? `<div class="isk-l">Vlastite vrste tla</div>${tla.map(row).join('')}${sum}` : ''}
     <button class="btn small" id="iskTlaAdd" type="button">+ Dodaj vlastitu vrstu tla</button></div>`;
 }
+// Mjere jame upisom: X i Y (po nacrtu) rastežu dno jame oko njegova središta (iz tlocrta nastaje ručni obris), Z je dubina.
+const ISK_XY = [1, 500];
+function iskopXY(nx, ny) {
+  const g = iskopQ(); if (!g) return null;
+  const ax = g.swap ? ny : nx, az = g.swap ? nx : ny, bb = g.boxB, cx = (bb.x0 + bb.x1) / 2, cz = (bb.y0 + bb.y1) / 2; // osi modela (zakrenut model: X nacrta = z modela)
+  const sx = ax ? ax / bb.X : 1, sz = az ? az / bb.Y : 1;
+  return setIskop({ obris: g.bottom.map(([x, z]) => [cx + (x - cx) * sx, cz + (z - cz) * sz]) });
+}
+function bindIskopXYZ(side) {
+  const L = (id, f) => { const el = $(id, side); if (!el) return; el.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } }; el.oninput = () => el.classList.remove('bad');
+    el.onchange = () => { const v = uLenRd(el.value.trim()); if (!(v > 0)) { el.classList.add('bad'); toast(US ? 'Enter a length in feet and inches, e.g. 36 ft 1 in.' : 'Upiši mjeru u metrima, npr. 12,5.'); return; } f(v, el); }; };
+  const xy = (key) => (v, el) => { if (v < ISK_XY[0] || v > ISK_XY[1]) { el.classList.add('bad'); return toast(TX`Mjera jame mora biti između ${fq(ISK_XY[0])} m i ${fq(ISK_XY[1])} m.`); }
+    const g = key === 'x' ? iskopXY(v, null) : iskopXY(null, v); if (g) toast(TX`Jama ${fq(r2(g.X))} × ${fq(r2(g.Y))} m: iskop ${fq(r2(g.V))} m³.`); };
+  L('#iskX', xy('x')); L('#iskY', xy('y'));
+  L('#iskZ', (v, el) => { const lim = MD.ISKOP_LIM.d; if (v < lim[0] || v > lim[1]) { el.classList.add('bad'); return toast(`Dubina iskopa mora biti između ${fq(lim[0])} m i ${fq(lim[1])} m.`); } const g = setIskop({ d: v }); if (g) toast(`Dubina iskopa ${fq(g.d)} m: iskop ${fq(r2(g.V))} m³.`); });
+  const sk = $('#iskSketch', side); if (sk) sk.onclick = () => openSketch();
+  const rs = $('#iskReset', side); if (rs) rs.onclick = () => { const g = setIskop({ obris: null }); if (g) toast(TX`Iskop opet prati tlocrt objekta: ${fq(r2(g.X))} × ${fq(r2(g.Y))} m.`); };
+}
+// Ručna skica iskopa: tlocrt odozgo u mjerilu, objekt i sadašnja jama kao podloga. Klik dodaje ugao; Shift drži crtu vodoravno ili
+// okomito (prema većem pomaku: prijelaz je na 45°); uz miš piše duljina od zadnje točke; broj + Enter = točna duljina u smjeru miša;
+// klik na prvu točku, Enter ili dvoklik zatvara obris; Backspace ili desni klik briše zadnju točku; Esc odustaje; kotačić zumira.
+// Točke se privlače na uglove objekta i sadašnje jame te na mrežu od 5 cm. Zakrenut model iz nacrta (swap) crta se kako stoji
+// na nacrtu: prikaz (u, v) = (z, −x).
+function openSketch() {
+  const g0 = iskopQ(); if (!g0) return toast('Prvo upiši dubinu iskopa.');
+  if ($('#skWrap')) return;
+  const sw = !!g0.swap, toD = ([x, z]) => (sw ? [z, -x] : [x, z]), toW = ([u, v]) => (sw ? [-v, u] : [u, v]);
+  const FP = P.model.fp.map(toD), PIT = g0.bottom.map(toD), pts = [];
+  let cur = null, buf = '', snapPt = null, closeHover = false, shift = false, sc = 1, ox = 0, oy = 0, raf = 0;
+  const back = document.activeElement;
+  const wrap = document.createElement('div'); wrap.id = 'skWrap'; wrap.className = 'sk-wrap';
+  wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-label', tx('Skica iskopa'));
+  wrap.innerHTML = `<div class="sk-top"><b>Skica iskopa</b>
+    <span class="sk-hint">Klikni uglove jame. Shift: crta ide vodoravno ili okomito. Upiši broj pa Enter za točnu duljinu. Klik na prvu točku ili Enter zatvara obris.</span>
+    <span class="sk-btns"><button class="btn" data-sk="undo" type="button">↶ Zadnja točka</button><button class="btn" data-sk="clear" type="button">Očisti</button><button class="btn" data-sk="fit" type="button">Cijeli pogled</button><button class="btn" data-sk="cancel" type="button">Odustani</button><button class="btn primary" data-sk="save" type="button" disabled>Spremi iskop</button></span></div>
+    <div class="sk-stage"><canvas class="sk-cv" tabindex="0" aria-label="Crtaća ploha: tlocrt odozgo. Klik dodaje ugao jame."></canvas><div class="sk-tip" hidden></div></div>
+    <div class="sk-bot" aria-live="polite"></div>`;
+  document.body.appendChild(wrap);
+  const cv = $('.sk-cv', wrap), tip = $('.sk-tip', wrap), bot = $('.sk-bot', wrap), c2 = cv.getContext('2d'), saveB = $('[data-sk="save"]', wrap);
+  const css = (n) => getComputedStyle(document.body).getPropertyValue(n).trim() || '#888';
+  const S = (p) => [(p[0] - ox) * sc, (p[1] - oy) * sc], Wd = (x, y) => [x / sc + ox, y / sc + oy];
+  const len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]), mTxt = (m) => uText(`${fq(r2(m))} m`);
+  const size = () => { const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1; cv.width = Math.max(1, Math.round(r.width * dpr)); cv.height = Math.max(1, Math.round(r.height * dpr)); c2.setTransform(dpr, 0, 0, dpr, 0, 0); return r; };
+  const fit = () => { const r = size(), all = [...FP, ...PIT, ...pts], xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
+    let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); const pad = Math.max(3, Math.max(x1 - x0, y1 - y0) * 0.3);
+    x0 -= pad; x1 += pad; y0 -= pad; y1 += pad; sc = Math.min(r.width / (x1 - x0), r.height / (y1 - y0)); ox = (x0 + x1) / 2 - r.width / 2 / sc; oy = (y0 + y1) / 2 - r.height / 2 / sc; draw(); };
+  const poly = (P, close) => { c2.beginPath(); P.forEach((p, i) => { const q = S(p); i ? c2.lineTo(q[0], q[1]) : c2.moveTo(q[0], q[1]); }); if (close) c2.closePath(); };
+  const label = (txt, x, y, col, bg) => { c2.font = '600 12px system-ui, sans-serif'; const w = c2.measureText(txt).width + 8; c2.fillStyle = bg; c2.fillRect(x - w / 2, y - 9, w, 18); c2.fillStyle = col; c2.textAlign = 'center'; c2.textBaseline = 'middle'; c2.fillText(txt, x, y); };
+  function draw() {
+    raf = 0; const r = cv.getBoundingClientRect(), ink = css('--ink'), mut = css('--muted'), line = css('--line'), acc = css('--accent'), pan = css('--panel');
+    c2.fillStyle = css('--bg'); c2.fillRect(0, 0, r.width, r.height);
+    // mreža: 1 m (ili 5 / 10 m kad je sitno), svaka peta crta jača
+    const st = [1, 5, 10, 50].find((s) => s * sc >= 8) || 100, [wx0, wy0] = Wd(0, 0), [wx1, wy1] = Wd(r.width, r.height);
+    for (let x = Math.floor(wx0 / st) * st; x <= wx1; x += st) { const k = Math.round(x / st) % 5 === 0; c2.strokeStyle = line; c2.globalAlpha = k ? 0.9 : 0.4; c2.lineWidth = 1; c2.beginPath(); c2.moveTo(S([x, 0])[0], 0); c2.lineTo(S([x, 0])[0], r.height); c2.stroke(); }
+    for (let y = Math.floor(wy0 / st) * st; y <= wy1; y += st) { const k = Math.round(y / st) % 5 === 0; c2.strokeStyle = line; c2.globalAlpha = k ? 0.9 : 0.4; c2.beginPath(); c2.moveTo(0, S([0, y])[1]); c2.lineTo(r.width, S([0, y])[1]); c2.stroke(); }
+    c2.globalAlpha = 1;
+    // objekt i sadašnja jama
+    poly(FP, true); c2.fillStyle = mut; c2.globalAlpha = 0.25; c2.fill(); c2.globalAlpha = 1; c2.strokeStyle = ink; c2.lineWidth = 1.5; c2.stroke();
+    const fc = FP.reduce((a, p) => [a[0] + p[0] / FP.length, a[1] + p[1] / FP.length], [0, 0]), fs = S(fc); label(tx('Objekt'), fs[0], fs[1], ink, pan);
+    poly(PIT, true); c2.setLineDash([6, 5]); c2.strokeStyle = mut; c2.lineWidth = 1.5; c2.stroke(); c2.setLineDash([]);
+    // skica
+    if (pts.length) {
+      if (pts.length >= 3 && closeHover) { poly(pts, true); c2.fillStyle = acc; c2.globalAlpha = 0.15; c2.fill(); c2.globalAlpha = 1; }
+      poly(pts, false); c2.strokeStyle = acc; c2.lineWidth = 3; c2.stroke();
+      if (cur) { c2.setLineDash([7, 5]); c2.beginPath(); const a = S(pts[pts.length - 1]), b = S(closeHover ? pts[0] : cur); c2.moveTo(a[0], a[1]); c2.lineTo(b[0], b[1]); c2.strokeStyle = acc; c2.lineWidth = 2.5; c2.stroke();
+        if (pts.length >= 2 && !closeHover) { c2.globalAlpha = 0.35; c2.beginPath(); const f = S(pts[0]); c2.moveTo(b[0], b[1]); c2.lineTo(f[0], f[1]); c2.lineWidth = 1.5; c2.stroke(); c2.globalAlpha = 1; } c2.setLineDash([]); }
+      for (let i = 1; i < pts.length; i++) { const a = S(pts[i - 1]), b = S(pts[i]); label(mTxt(len(pts[i - 1], pts[i])), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, ink, pan); }
+      pts.forEach((p, i) => { const q = S(p); c2.beginPath(); c2.arc(q[0], q[1], i ? 4 : 7, 0, Math.PI * 2); c2.fillStyle = i ? acc : closeHover ? acc : pan; c2.fill(); c2.strokeStyle = acc; c2.lineWidth = 2; c2.stroke(); });
+    }
+    if (snapPt && cur && !closeHover) { const q = S(cur); c2.strokeStyle = ink; c2.lineWidth = 1.5; c2.strokeRect(q[0] - 6, q[1] - 6, 12, 12); }
+    if (cur) { const q = S(cur); c2.strokeStyle = acc; c2.lineWidth = 1; c2.beginPath(); c2.moveTo(q[0] - 10, q[1]); c2.lineTo(q[0] + 10, q[1]); c2.moveTo(q[0], q[1] - 10); c2.lineTo(q[0], q[1] + 10); c2.stroke(); }
+    // mjerilo
+    const bars = US ? [5, 10, 20, 50, 100, 200].map((f) => [f * 0.3048, f + ' ft']) : [1, 2, 5, 10, 20, 50, 100].map((m) => [m, fq(m) + ' m']), bar = bars.find(([m]) => m * sc >= 80) || bars[bars.length - 1];
+    c2.strokeStyle = ink; c2.lineWidth = 2; c2.beginPath(); c2.moveTo(16, r.height - 18); c2.lineTo(16 + bar[0] * sc, r.height - 18); c2.moveTo(16, r.height - 23); c2.lineTo(16, r.height - 13); c2.moveTo(16 + bar[0] * sc, r.height - 23); c2.lineTo(16 + bar[0] * sc, r.height - 13); c2.stroke();
+    c2.fillStyle = ink; c2.font = '12px system-ui, sans-serif'; c2.textAlign = 'left'; c2.textBaseline = 'bottom'; c2.fillText(bar[1], 16, r.height - 26);
+    status();
+  }
+  const redraw = () => { if (!raf) raf = requestAnimationFrame(draw); };
+  function status() {
+    const n = pts.length, per = pts.reduce((s, p, i) => (i ? s + len(pts[i - 1], p) : s), 0), A = n >= 3 ? Math.abs(pts.reduce((s, p, i) => { const q = pts[(i + 1) % n]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2 : 0;
+    bot.textContent = n ? uText(TX`Uglova: ${n} · duljina crte ${fq(r2(per))} m` + (n >= 3 ? TX` · površina zatvorenog obrisa ${fq(r2(A))} m²` : '')) : tx('Klikni prvi ugao jame. Uglovi objekta i sadašnje jame privlače točku.');
+    saveB.disabled = n < 3;
+  }
+  const pick = (e) => {
+    const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, last = pts[pts.length - 1], sh = shift || e.shiftKey;
+    let w = Wd(sx, sy); w = [Math.round(w[0] / 0.05) * 0.05, Math.round(w[1] / 0.05) * 0.05]; snapPt = null; closeHover = false;
+    if (pts.length >= 3) { const f = S(pts[0]); if (Math.hypot(f[0] - sx, f[1] - sy) < 12) { closeHover = true; return pts[0].slice(); } }
+    let best = 12; for (const c of [...FP, ...PIT, ...pts]) { const a = S(c), d = Math.hypot(a[0] - sx, a[1] - sy); if (d < best) { best = d; snapPt = c; } }
+    if (snapPt) w = snapPt.slice();
+    if (sh && last) w = Math.abs(w[0] - last[0]) >= Math.abs(w[1] - last[1]) ? [w[0], last[1]] : [last[0], w[1]]; // 4 osi pod 90°, prijelaz na 45°
+    return w;
+  };
+  const showTip = (e) => {
+    const last = pts[pts.length - 1]; if (!cur || (!last && !buf)) { tip.hidden = true; return; }
+    const r = cv.getBoundingClientRect(), x = e ? e.clientX - r.left : S(cur)[0], y = e ? e.clientY - r.top : S(cur)[1];
+    tip.textContent = closeHover ? tx('Zatvori obris') : buf ? `${buf}${US ? '' : ' m'} ↵` : mTxt(len(last, cur)); tip.hidden = false;
+    tip.style.left = Math.min(r.width - 110, x + 16) + 'px'; tip.style.top = Math.max(0, y - 30) + 'px';
+  };
+  const add = (p) => { const last = pts[pts.length - 1]; if (last && len(last, p) < 0.01) return; if (pts.length >= MD.OBRIS_MAX) return toast(TX`Najviše ${MD.OBRIS_MAX} uglova.`); pts.push(p); redraw(); };
+  const close = () => { cancelAnimationFrame(raf); window.removeEventListener('resize', onRs); document.removeEventListener('keydown', onKey, true); document.removeEventListener('keyup', onKeyUp, true); wrap.remove(); back?.focus?.(); };
+  const finish = () => {
+    if (pts.length < 3) return toast('Za iskop trebaju barem 3 ugla.');
+    const W = pts.map(toW), P2 = MD.normObris(W);
+    if (!P2) return toast(MD.polySelfX(W) ? 'Obris siječe sam sebe. Pomakni ili obriši zadnju točku.' : 'Obris je premalen (najmanje 1 m²).');
+    close(); const g = setIskop({ obris: P2 });
+    if (g) toast(TX`Iskop skiciran (uglova: ${P2.length}), dno ${fq(r2(g.Ab))} m², iskop ${fq(r2(g.V))} m³.` + (g.fits ? '' : ' ' + tx('Objekt ne stane u dno jame. Provjeri obris ili mjere.')));
+  };
+  const onRs = () => { const c = Wd(cv.clientWidth / 2, cv.clientHeight / 2); size(); ox = c[0] - cv.clientWidth / 2 / sc; oy = c[1] - cv.clientHeight / 2 / sc; redraw(); };
+  const onKey = (e) => {
+    if (e.key === 'Shift') { shift = true; return; }
+    if (e.target.closest && e.target.closest('button') && (e.key === 'Enter' || e.key === ' ')) return;
+    if (e.key === 'Escape') { e.preventDefault(); if (buf) { buf = ''; showTip(); } else close(); return; }
+    if (e.key === 'Backspace' || (e.key === 'z' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); if (buf) buf = buf.slice(0, -1); else pts.pop(); redraw(); showTip(); return; }
+    if (e.key === 'Enter') { e.preventDefault();
+      if (buf && pts.length && cur) { const v = uLenRd(buf), last = pts[pts.length - 1]; let dx = cur[0] - last[0], dy = cur[1] - last[1]; const L0 = Math.hypot(dx, dy);
+        if (!(v > 0)) { toast(US ? 'Enter a length, e.g. 12 ft 6 in.' : 'Upiši duljinu u metrima, npr. 4,5.'); buf = ''; showTip(); return; }
+        if (L0 < 1e-6) { dx = 1; dy = 0; } else { dx /= L0; dy /= L0; } buf = ''; add([last[0] + dx * v, last[1] + dy * v]); cur = pts[pts.length - 1]; showTip(); return; }
+      finish(); return; }
+    if (/^[0-9.,'" ]$/.test(e.key) && !e.ctrlKey && !e.metaKey && pts.length) { e.preventDefault(); if (buf.length < 16) buf += e.key; showTip(); }
+  };
+  const onKeyUp = (e) => { if (e.key === 'Shift') shift = false; };
+  cv.onpointermove = (e) => { cur = pick(e); redraw(); showTip(e); };
+  cv.onpointerleave = () => { tip.hidden = true; };
+  cv.onpointerdown = (e) => { if (e.button !== 0) return; cv.focus(); const p = pick(e); if (closeHover) return finish(); add(p); cur = p; showTip(e); };
+  cv.ondblclick = (e) => { e.preventDefault(); if (pts.length >= 3) finish(); };
+  cv.oncontextmenu = (e) => { e.preventDefault(); pts.pop(); redraw(); };
+  cv.onwheel = (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, w = Wd(sx, sy), k = Math.pow(1.0015, -e.deltaY); sc = Math.min(400, Math.max(1, sc * k)); ox = w[0] - sx / sc; oy = w[1] - sy / sc; redraw(); };
+  wrap.onclick = (e) => { const b = e.target.closest('[data-sk]'); if (!b) return; const a = b.dataset.sk;
+    if (a === 'undo') { pts.pop(); redraw(); } else if (a === 'clear') { pts.length = 0; buf = ''; redraw(); } else if (a === 'fit') fit(); else if (a === 'cancel') close(); else if (a === 'save') finish(); cv.focus(); };
+  window.addEventListener('resize', onRs); document.addEventListener('keydown', onKey, true); document.addEventListener('keyup', onKeyUp, true);
+  requestAnimationFrame(() => { fit(); cv.focus(); });
+  return { pts, finish, close, S, cv }; // za testove
+}
 function bindTlo(side) {
   const sel = $('#iskTlo', side); if (!sel) return;
   sel.onchange = () => { setBuild({ tlo: sel.value }); setIskop({}); renderSide3d(); toast(TX`Vrsta tla: ${tx(MD.optOf('tlo', sel.value).n)}.`); };
@@ -1581,12 +1714,14 @@ function iskopHtml() {
     <div class="isk-row"><input id="iskD" inputmode="decimal" autocomplete="off" placeholder="npr. 1,73" value="${x ? esc(uLenIn(x.d)) : ''}" aria-describedby="iskHint"><span class="isk-u">m</span><button class="btn" id="iskMic" type="button">Govori</button></div>
     <div class="isk-chips">${US ? [2, 3, 4, 5, 6, 8, 10].map((f) => `<button class="chip" data-iskd="${r2(f * 0.3048)}" type="button" aria-pressed="${!!x && x.d === r2(f * 0.3048)}">${f} ft</button>`).join('') : [0.5, 1, 1.5, 2, 2.5, 3].map((c) => `<button class="chip" data-iskd="${c}" type="button" aria-pressed="${!!x && x.d === c}">${fq(c)} m</button>`).join('')}</div>
     <p class="note" id="iskHint">${US ? 'Type or say the depth: “5 ft 8 in”, “six feet”, “68 in”. A number alone means feet.' : 'Upiši ili reci dubinu: „1,73”, „metar i pol”, „173 cm”.'}</p>
-    ${g ? `<div class="isk-dims" aria-label="Mjere jame"><div><span>Širina (X)</span><b>${fq(r2(g.X))} m</b></div><div><span>Duljina (Y)</span><b>${fq(r2(g.Y))} m</b></div><div><span>Dubina (Z)</span><b>${fq(r2(g.Z))} m</b></div></div>
-    <p class="note isk-dn"><span>${g.rect ? 'Mjere dna jame: tlocrt objekta i radni prostor sa svake strane.' : 'Mjere dna jame (najveća širina i duljina): tlocrt objekta i radni prostor sa svake strane.'}</span>${g.n > 0 ? ' <span>' + TX`Na vrhu, s pokosom: ${fq(r2(g.Xt))} × ${fq(r2(g.Yt))} m.` + '</span>' : ''}</p>
+    ${g ? `<div class="isk-dims" aria-label="Mjere jame"><label><span>Širina (X)</span><input id="iskX" inputmode="decimal" autocomplete="off" value="${esc(uLenIn(r2(g.X)))}">${US ? '' : '<i>m</i>'}</label><label><span>Duljina (Y)</span><input id="iskY" inputmode="decimal" autocomplete="off" value="${esc(uLenIn(r2(g.Y)))}">${US ? '' : '<i>m</i>'}</label><label><span>Dubina (Z)</span><input id="iskZ" inputmode="decimal" autocomplete="off" value="${esc(uLenIn(r2(g.Z)))}">${US ? '' : '<i>m</i>'}</label></div>
+    <p class="note isk-dn"><span>${g.manual ? (g.rect ? 'Mjere dna jame. Obris je zadan ručno; radni prostor se ne dodaje.' : 'Mjere dna jame (najveća širina i duljina). Obris je zadan ručno; radni prostor se ne dodaje.') : g.rect ? 'Mjere dna jame: tlocrt objekta i radni prostor sa svake strane.' : 'Mjere dna jame (najveća širina i duljina): tlocrt objekta i radni prostor sa svake strane.'}</span>${g.n > 0 ? ' <span>' + TX`Na vrhu, s pokosom: ${fq(r2(g.Xt))} × ${fq(r2(g.Yt))} m.` + '</span>' : ''} <span>Promijeni širinu ili duljinu upisom, ili skiciraj obris.</span></p>
+    ${g.manual && !g.fits ? `<p class="note isk-warn" role="status">Objekt ne stane u dno jame. Provjeri obris ili mjere.</p>` : ''}
+    <div class="isk-act"><button class="btn" id="iskSketch" type="button">✎ Skiciraj iskop</button>${g.manual ? `<button class="btn" id="iskReset" type="button">Vrati iskop po tlocrtu</button>` : ''}</div>
     <div class="isk-res"><div><span>Obujam iskopa</span><b>${fq(r2(g.V))} m³</b></div><div><span>Dno jame</span><b>${fq(r2(g.Ab))} m²</b></div><div><span>Odvoz, rastresito</span><b>${fq(r2(g.Vodvoz * tlo.rast))} m³</b></div><div><span>Tura kamiona (${fq(kam)} m³)</span><b>${Math.ceil(g.Vodvoz * tlo.rast / kam)}</b></div></div>
     ${tloHtml(g)}
     <details class="isk-more" ${iskMore ? 'open' : ''}><summary>Radni prostor, pokos i prateći radovi</summary>
-      <label class="isk-f">Radni prostor oko objekta <span><input id="iskRp" inputmode="decimal" value="${esc(uLenIn(g.rp))}"> m</span></label>
+      <label class="isk-f">Radni prostor oko objekta <span><input id="iskRp" inputmode="decimal" value="${esc(uLenIn(g.rp))}" ${g.manual ? 'disabled title="Kod ručno zadanog obrisa radni prostor je već u obrisu"' : ''}> m</span></label>
       <div class="isk-f"><span>Stranice jame</span><div class="seg">${POK.map(([n, l]) => `<button type="button" data-iskn="${n}" aria-pressed="${g.n === n}">${l}</button>`).join('')}</div></div>
       <label class="isk-c"><input type="checkbox" id="iskZat" ${g.zat ? 'checked' : ''}> Zatrpavanje oko objekta <b>${fq(r2(g.Vzat))} m³</b></label>
       <label class="isk-c"><input type="checkbox" id="iskSlOn" ${g.sl > 0 ? 'checked' : ''}> Šljunčani nasip na dnu <span><input id="iskSl" inputmode="numeric" value="${US ? Math.round((g.sl || 0.3048) / 0.0254) : Math.round((g.sl || 0.3) * 100)}"> cm</span> <b>${g.sl > 0 ? fq(r2(g.Vsl)) + ' m³' : ''}</b></label>
@@ -1612,7 +1747,7 @@ function bindIskop(side) {
   el.addEventListener('dictfinal', () => { clearTimeout(tm); const at = el.value; tm = setTimeout(() => { if (!el.isConnected || el.value !== at) return; const v = parseDubina(at); if (v > 0) { cap.dict && cap.dict.stop().catch(() => {}); commit(v, 'izgovoreno „' + at.trim() + '”'); } }, 900); });
   $('#iskMic', side).onclick = (e) => { if (!dictOn) el.value = ''; dictToggle(el, e.currentTarget); };
   $$('[data-iskd]', side).forEach((b) => b.onclick = () => commit(+b.dataset.iskd));
-  bindTlo(side);
+  bindTlo(side); bindIskopXYZ(side);
   const more = $('.isk-more', side); if (!more) return;
   more.ontoggle = () => { iskMore = more.open; };
   $('#iskRp', side).onchange = (e) => { const v = uLenRd(e.target.value); setIskop({ rp: v == null ? 0.5 : v }); };
@@ -2315,17 +2450,24 @@ function aiTools() {
         if (a.dimenzije) { const d = a.dimenzije, nd = { W: d.sirina, D: d.dubina, floors: d.etaze, storeyH: d.visinaEtaze, pitch: d.nagib, ov: d.prepust }; Object.keys(nd).forEach((k) => nd[k] == null && delete nd[k]); const n = setObjekt(null, nd); undoStack.pop(); { const c = curDims(); aiLog.push(`3D: dimenzije ${fq(c.W)} × ${fq(c.D)} m, etaža ${c.floors}, visina etaže ${fq(c.storeyH)} m` + (n ? ` (${n} stavki izvedbe preračunato)` : '')); } }
         if (a.boje && P.model) { Object.entries(a.boje).forEach(([k, v]) => { if (/^#[0-9a-f]{6}$/i.test(v)) P.model.colors[k] = v; }); aiLog.push('3D: boje ' + Object.keys(a.boje).join(', ')); }
         touch(); if (V && P.model) { if (V.model !== P.model) v3dBuild(); else V.setColors({}); if (view === '3d') renderSide3d(); } return P.model ? { ok: true, tip: P.modelType, dimenzije: curDims(), boje: P.model.colors } : { greska: '3D model još ne postoji: pošalji tip ili dimenzije, ili neka korisnik pokrene „AI: složi 3D model iz nacrta”.' }; } },
-    { name: 'iskop', description: 'Zemljani radovi: građevinska jama ispod objekta. dubina u metrima (npr. 1.73, točno kako je korisnik rekao); radniProstor = širina radnog prostora oko objekta u m; pokos = vodoravni pomak stranice po metru dubine (0 = okomito, 0.5 = 2:1, 1 = 1:1, 1.5 = 1:1,5); tlo = kategorija tla iz kataloga (k12 laka zemlja I.–II., k3 zemlja III., k45 tvrdo tlo IV.–V., k67 stijena VI.–VII., rucno ručni iskop); vrsteTla = vlastite vrste tla korisnika kao CIJELI popis koji zamjenjuje postojeći [{naziv, cijena_m3 (EUR po m³ bez PDV-a), kolicina_m3 (prazno = ostatak jame)}], [] briše popis; cijene i količine upiši samo kako ih je korisnik rekao; sljunak = debljina šljunčanog nasipa na dnu u m (0 = bez); zatrpavanje i drenaza true/false; ukloni: true briše jamu. Bez polja vraća trenutno stanje. Mijenja 3D prikaz jame i stavke iskopa, odvoza, nasipa, zatrpavanja i drenaže. Dubinu nikad ne pretpostavljaj: ako je korisnik nije rekao, pitaj.', inputSchema: { type: 'object', properties: { dubina: { type: 'number' }, radniProstor: { type: 'number' }, pokos: { type: 'number' }, tlo: { type: 'string', enum: MD.OPT.tlo.opts.map((o) => o.id) }, vrsteTla: { type: 'array', items: { type: 'object', properties: { naziv: { type: 'string' }, cijena_m3: { type: 'number' }, kolicina_m3: { type: 'number' } } } }, sljunak: { type: 'number' }, zatrpavanje: { type: 'boolean' }, drenaza: { type: 'boolean' }, ukloni: { type: 'boolean' } } },
+    { name: 'iskop', description: 'Zemljani radovi: građevinska jama ispod objekta. dubina u metrima (npr. 1.73, točno kako je korisnik rekao); radniProstor = širina radnog prostora oko objekta u m; pokos = vodoravni pomak stranice po metru dubine (0 = okomito, 0.5 = 2:1, 1 = 1:1, 1.5 = 1:1,5); sirinaX i duljinaY = mjere dna jame u m kad ih korisnik izgovori (X = vodoravno na nacrtu, Y = druga stranica; jama se rasteže oko svog središta i postaje ručni obris); poTlocrtu = true vraća jamu na tlocrt objekta + radni prostor (briše ručni obris); tlo = kategorija tla iz kataloga (k12 laka zemlja I.–II., k3 zemlja III., k45 tvrdo tlo IV.–V., k67 stijena VI.–VII., rucno ručni iskop); vrsteTla = vlastite vrste tla korisnika kao CIJELI popis koji zamjenjuje postojeći [{naziv, cijena_m3 (EUR po m³ bez PDV-a), kolicina_m3 (prazno = ostatak jame)}], [] briše popis; cijene i količine upiši samo kako ih je korisnik rekao; sljunak = debljina šljunčanog nasipa na dnu u m (0 = bez); zatrpavanje i drenaza true/false; ukloni: true briše jamu. Bez polja vraća trenutno stanje. Mijenja 3D prikaz jame i stavke iskopa, odvoza, nasipa, zatrpavanja i drenaže. Dubinu nikad ne pretpostavljaj: ako je korisnik nije rekao, pitaj.', inputSchema: { type: 'object', properties: { dubina: { type: 'number' }, sirinaX: { type: 'number' }, duljinaY: { type: 'number' }, poTlocrtu: { type: 'boolean' }, radniProstor: { type: 'number' }, pokos: { type: 'number' }, tlo: { type: 'string', enum: MD.OPT.tlo.opts.map((o) => o.id) }, vrsteTla: { type: 'array', items: { type: 'object', properties: { naziv: { type: 'string' }, cijena_m3: { type: 'number' }, kolicina_m3: { type: 'number' } } } }, sljunak: { type: 'number' }, zatrpavanje: { type: 'boolean' }, drenaza: { type: 'boolean' }, ukloni: { type: 'boolean' } } },
       execute: (a = {}) => { if (!ensureModel()) return { greska: 'Za iskop treba tlocrt objekta: korisnik učitava nacrt ili zadaje dimenzije (alat model_3d).' };
         const patch = {}; if (a.dubina > 0) patch.d = a.dubina; if (a.radniProstor >= 0) patch.rp = a.radniProstor; if (a.pokos >= 0) patch.n = a.pokos; if (a.sljunak >= 0) patch.sl = a.sljunak; if (typeof a.zatrpavanje === 'boolean') patch.zat = a.zatrpavanje; if (typeof a.drenaza === 'boolean') patch.dren = a.drenaza;
         if (Array.isArray(a.vrsteTla)) patch.tla = a.vrsteTla.map((s) => ({ n: s?.naziv ?? '', p: s?.cijena_m3 ?? null, v: s?.kolicina_m3 ?? null }));
+        if (a.poTlocrtu === true) patch.obris = null;
+        const xyX = a.sirinaX > 0 ? a.sirinaX : null, xyY = a.duljinaY > 0 ? a.duljinaY : null;
+        if ((xyX && (xyX < ISK_XY[0] || xyX > ISK_XY[1])) || (xyY && (xyY < ISK_XY[0] || xyY > ISK_XY[1]))) return { greska: `Mjera jame mora biti između ${ISK_XY[0]} i ${ISK_XY[1]} m.` };
+        if (xyX || xyY) { if (!MD.normIskop(P.iskop) && !(patch.d > 0)) return { greska: 'Dubina iskopa nije zadana: pitaj korisnika za dubinu u metrima.' };
+          const b0 = undoStack.length; if (Object.keys(patch).length) setIskop(patch); const g2 = iskopXY(xyX, xyY); while (undoStack.length > b0) undoStack.pop();
+          if (!g2) return { greska: 'Iskop nije promijenjen.' }; aiLog.push(`⛏ iskop: dubina ${fq(g2.d)} m, ${MD.pokosTxt(g2.n)}, obujam ${fq(r2(g2.V))} m³`);
+          return { ok: true, dubina: g2.d, sirinaX_m: r2(g2.X), duljinaY_m: r2(g2.Y), rucniObris: true, obujam_m3: r2(g2.V), dno_m2: r2(g2.Ab), objektStaneUJamu: g2.fits }; }
         const tloId = a.tlo && MD.OPT.tlo.opts.some((o) => o.id === a.tlo) && a.tlo !== P.build.tlo ? a.tlo : null;
         if (tloId && MD.normIskop(P.iskop)) { const bu = undoStack.length; setBuild({ tlo: tloId }); if (undoStack.length > bu) undoStack.pop(); aiLog.push(`⚙ izvedba: ${MD.OPT.tlo.n} → ${MD.optOf('tlo', tloId).n}`); if (!Object.keys(patch).length) { const g1 = iskopQ(); return { ok: true, tlo: MD.optOf('tlo', tloId).n, obujam_m3: r2(g1.V) }; } }
         if (!a.ukloni && !Object.keys(patch).length) { const g0 = iskopQ(); return g0 ? { tlo: P.build.tlo + ' – ' + MD.optOf('tlo', P.build.tlo).n + ', ' + MD.optOf('tlo', P.build.tlo).p + ' €/m³', vrsteTla: MD.normTla(g0.tla).map((s, i) => ({ naziv: s.n, cijena_m3: s.p, kolicina_m3: s.v, uPonudi_m3: r2(MD.tlaSplit(g0.V, g0.tla).q[i]) })), dubina: g0.d, sirinaX_m: r2(g0.X), duljinaY_m: r2(g0.Y), vrhX_m: r2(g0.Xt), vrhY_m: r2(g0.Yt), radniProstor: g0.rp, pokos: g0.n, obujam_m3: r2(g0.V), dno_m2: r2(g0.Ab), zatrpavanje_m3: r2(g0.Vzat), sljunak_m3: r2(g0.Vsl) } : { stanje: 'dubina iskopa nije zadana' }; }
         if (!a.ukloni && !MD.normIskop(P.iskop) && !(patch.d > 0)) return { greska: 'Dubina iskopa nije zadana: pitaj korisnika za dubinu u metrima.' };
         const before = undoStack.length, g = setIskop(a.ukloni ? null : patch); if (undoStack.length > before) undoStack.pop(); // poništavanje ide preko AI koraka
         aiLog.push(g ? `⛏ iskop: dubina ${fq(g.d)} m, ${MD.pokosTxt(g.n)}, obujam ${fq(r2(g.V))} m³` : '⛏ iskop uklonjen'); if (g && patch.tla) aiLog.push(`⛏ vrste tla: ${MD.normTla(g.tla).length}`);
-        return g ? { ok: true, dubina: g.d, sirinaX_m: r2(g.X), duljinaY_m: r2(g.Y), vrhX_m: r2(g.Xt), vrhY_m: r2(g.Yt), radniProstor: g.rp, pokos: g.n, obujam_m3: r2(g.V), dno_m2: r2(g.Ab), odvoz_m3: r2(g.Vodvoz * rastK()), zatrpavanje_m3: g.zat ? r2(g.Vzat) : 0, sljunak_m3: r2(g.Vsl), drenaza_m: g.dren ? r2(g.per0) : 0 } : { ok: true, uklonjeno: true }; } },
+        return g ? { ok: true, dubina: g.d, sirinaX_m: r2(g.X), duljinaY_m: r2(g.Y), rucniObris: !!g.manual, objektStaneUJamu: g.fits, vrhX_m: r2(g.Xt), vrhY_m: r2(g.Yt), radniProstor: g.rp, pokos: g.n, obujam_m3: r2(g.V), dno_m2: r2(g.Ab), odvoz_m3: r2(g.Vodvoz * rastK()), zatrpavanje_m3: g.zat ? r2(g.Vzat) : 0, sljunak_m3: r2(g.Vsl), drenaza_m: g.dren ? r2(g.per0) : 0 } : { ok: true, uklonjeno: true }; } },
     { name: 'odaberi_izvedbu', description: 'Izvedba objekta: temelji, konstrukcija, krov, fasada, stolarija. Pošalji samo polja koja mijenjaš; bez polja vraća trenutno stanje. Mijenja 3D model i pripadne stavke troškovnika (okvirne cijene, AI prijedlog). Vrijednosti: ' + [...MD.BUILD_KEYS, 'seizmika'].map((k) => k + ': ' + MD.OPT[k].opts.map((o) => o.id + ' (' + o.n + ')').join(' | ')).join('; ') + '. Vraća odabir, okvirni trošak stavki izvedbe i informativnu provjeru statike.', inputSchema: { type: 'object', properties: Object.fromEntries([...MD.BUILD_KEYS, 'seizmika'].map((k) => [k, { type: 'string' }])) },
       execute: (a = {}) => { if (!ensureModel()) return { greska: '3D model još ne postoji. Korisnik ga slaže gumbom „AI: složi 3D model iz nacrta” u kartici 3D prikaz ili alatom model_3d (tip + dimenzije).' }; const patch = {}; [...MD.BUILD_KEYS, 'seizmika'].forEach((k) => { if (a[k] != null && MD.OPT[k].opts.some((o) => o.id === a[k])) patch[k] = a[k]; });
         const before = undoStack.length, n = Object.keys(patch).length ? setBuild(patch) : 0; if (undoStack.length > before) undoStack.pop(); // poništavanje ide preko AI koraka
@@ -2520,7 +2662,7 @@ async function onJsonFile(file) {
 // Kad program ne radi unutar claude.ai, a poslužitelj poznaje prijavljenog korisnika (/api/me), podaci se spremaju
 // po korisniku na poslužitelj. Sučelje je isto kao cap.db/cap.assets/cap.dl/cap.dict pa ostatak programa ne zna razliku.
 let WEB = null;
-const APP_V = '0.34'; // ista vrijednost kao APP_V u server/worker.js
+const APP_V = '0.35'; // ista vrijednost kao APP_V u server/worker.js
 // Otvorena kartica ne smije ostati na staroj inačici: kad poslužitelj javi noviju, program spremi rad i sam se osvježi.
 // Isto tako, ako je AI u međuvremenu uključen na poslužitelju, uključuje se i ovdje bez ponovne prijave.
 let webChecking = false;

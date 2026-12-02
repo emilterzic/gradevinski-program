@@ -3,7 +3,7 @@
 Bazni građevinski program za EU: nacrt (PDF/BIM) → izmjera (AI prijedlog + ručno) → troškovnik → ugovor.
 Korisnici: **projektant** (opisi i količine, projektantski troškovnik) i **izvođač** (cijene, ponuda, ugovor).
 
-## Stanje: v0.34 (prosinac 2026.)
+## Stanje: v0.35 (prosinac 2026.)
 
 Web aplikacija u mapi `web/` (čisti HTML + JavaScript, bez build koraka):
 
@@ -59,6 +59,8 @@ Web aplikacija u mapi `web/` (čisti HTML + JavaScript, bez build koraka):
   izdvajanje etaže, presjek (uzdužni, poprečni, vodoravni) s klizačem, prozirni prikaz, svojstva kliknutog elementa
   (prozor, vrata, zid, balkon: mjere, etaža, pročelje, izvedba) uz stavke troškovnika. AI sažetak ima red „kontrola”
   (pročelja n/4, otvori pročitani i bez zida, balkoni viđeni na pročeljima a nisu u modelu).
+- **Ručni iskop** (v0.35): širina, duljina i dubina jame upisuju se izravno; „Skiciraj iskop” otvara tlocrt u mjerilu na kojem se
+  klikom zadaju uglovi jame (Shift za vodoravno/okomito, duljina uz miš, upis točne duljine).
 - **Vrste tla i cijena iskopa** (v0.34): u ploči iskopa bira se vrsta tla (od lake zemlje I.–II. do stijene) s cijenom po m³,
   a mogu se upisati i vlastite vrste tla s nazivom, cijenom po m³ i količinom; svaka ide u ponudu kao zasebna stavka.
 - **Mjere jame X, Y, Z** (v0.33): ploča iskopa i 3D prikaz pokazuju širinu (X), duljinu (Y) i dubinu (Z) jame; uz pokos i mjere na vrhu.

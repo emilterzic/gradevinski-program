@@ -409,13 +409,42 @@ const num2 = (v, min) => (v !== null && v !== '' && isFinite(+v) && +v >= min ? 
 export function normTla(a) { return (Array.isArray(a) ? a : []).slice(0, 8).filter((s) => s && typeof s === 'object').map((s) => ({ n: String(s.n ?? '').trim().slice(0, 60), p: num2(s.p, 0), v: num2(s.v, 0.01) })); }
 export function normIskop(x) {
   if (!x || !(+x.d > 0)) return null;
-  const tla = normTla(x.tla);
+  const tla = normTla(x.tla), obris = normObris(x.obris);
   const cl = (v, [a, b], def) => (isFinite(+v) && v !== null && v !== '' ? Math.max(a, Math.min(b, +v)) : def);
   return { d: Math.round(cl(x.d, ISKOP_LIM.d, 1) * 100) / 100, rp: Math.round(cl(x.rp, ISKOP_LIM.rp, 0.5) * 100) / 100, n: Math.round(cl(x.n, ISKOP_LIM.n, 0) * 100) / 100,
-    sl: Math.round(cl(x.sl, ISKOP_LIM.sl, 0) * 100) / 100, zat: x.zat === undefined ? true : !!x.zat, dren: !!x.dren, ...(+x.rast >= 1 ? { rast: Math.min(2, +x.rast) } : {}), ...(tla.length ? { tla } : {}) }; // rast: koeficijent rastresitosti koji je upisao korisnik (inače iz vrste tla)
+    sl: Math.round(cl(x.sl, ISKOP_LIM.sl, 0) * 100) / 100, zat: x.zat === undefined ? true : !!x.zat, dren: !!x.dren, ...(+x.rast >= 1 ? { rast: Math.min(2, +x.rast) } : {}), ...(tla.length ? { tla } : {}), ...(obris ? { obris } : {}) }; // rast: koeficijent rastresitosti koji je upisao korisnik (inače iz vrste tla)
 }
 const polyA = (p) => Math.abs(p.reduce((s, v, i) => { const w = p[(i + 1) % p.length]; return s + v[0] * w[1] - w[0] * v[1]; }, 0)) / 2;
 const polyL = (p) => p.reduce((s, v, i) => { const w = p[(i + 1) % p.length]; return s + Math.hypot(w[0] - v[0], w[1] - v[1]); }, 0);
+// sijeku li se dvije stranice poligona koje nisu susjedne (obris koji siječe sam sebe nije jama)
+export function polySelfX(P) {
+  const n = P.length, cr = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    if (j === i + 1 || (i === 0 && j === n - 1)) continue;
+    const a = P[i], b = P[(i + 1) % n], c = P[j], d = P[(j + 1) % n];
+    if (cr(a, b, c) * cr(a, b, d) < -1e-12 && cr(c, d, a) * cr(c, d, b) < -1e-12) return true;
+  }
+  return false;
+}
+// je li točka unutar poligona (rub se računa kao unutra, uz malu toleranciju)
+export function inPoly(P, q, tol = 0.01) {
+  let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1e-9, t = Math.max(0, Math.min(1, ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / (L * L)));
+    if (Math.hypot(a[0] + t * (b[0] - a[0]) - q[0], a[1] + t * (b[1] - a[1]) - q[1]) <= tol) return true;
+    if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < (b[0] - a[0]) * (q[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; }
+  return c;
+}
+// Ručno skicirani obris dna jame (uglovi u m, koordinate modela: x desno, z dolje): 3 do 24 uglova, bez dvostrukih točaka,
+// površina barem 1 m², ne siječe sam sebe. Neispravan obris = null (jama se tada računa po tlocrtu).
+export const OBRIS_MAX = 24;
+export function normObris(a) {
+  if (!Array.isArray(a)) return null;
+  let P = a.slice(0, OBRIS_MAX).filter((q) => Array.isArray(q) && isFinite(+q[0]) && isFinite(+q[1]) && Math.abs(+q[0]) < 5000 && Math.abs(+q[1]) < 5000).map((q) => [Math.round(+q[0] * 1e4) / 1e4, Math.round(+q[1] * 1e4) / 1e4]);
+  P = P.filter((q, i) => i === 0 || Math.hypot(q[0] - P[i - 1][0], q[1] - P[i - 1][1]) > 0.005);
+  if (P.length > 1 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) <= 0.005) P.pop();
+  if (P.length < 3 || polyA(P) < 1 || polySelfX(P)) return null;
+  return P;
+}
 // model iz nacrta s dvostrešnim ili jednostrešnim krovom i sljemenom vodoravno na nacrtu u 3D-u je zakrenut za 90° (sljeme ide po osi z)
 export const specRot = (a) => !!a && (a.roof === 'gable' || a.roof === 'mono') && a.ridgeDir === 'x';
 // Količine po vrstama tla: upisane količine vrijede kako su upisane; vrste bez količine dijele ostatak jame na jednake dijelove.
@@ -428,8 +457,9 @@ export function tlaSplit(V, tla) {
 }
 export function pitGeom(m, x) {
   const k = normIskop(x); if (!k || !m || !Array.isArray(m.fp) || m.fp.length < 3) return null;
-  const f = { fp: m.fp }, off = (d) => (d > 0.001 ? offsetPoly(f, d) : m.fp.map((v) => [v[0], v[1]]));
-  const bottom = off(k.rp), top = off(k.rp + k.d * k.n), Ab = polyA(bottom), At = polyA(top), Am = polyA(off(k.rp + k.d * k.n / 2));
+  // dno jame: ručno skiciran obris (k.obris, radni prostor se tada ne dodaje) ili tlocrt + radni prostor
+  const f = { fp: k.obris || m.fp }, off = (d) => (d > 0.001 ? offsetPoly(f, d) : f.fp.map((v) => [v[0], v[1]])), r0 = k.obris ? 0 : k.rp;
+  const bottom = off(r0), top = off(r0 + k.d * k.n), Ab = polyA(bottom), At = polyA(top), Am = polyA(off(r0 + k.d * k.n / 2));
   const A0 = polyA(m.fp), V = k.d / 6 * (Ab + 4 * Am + At), sl = Math.min(k.sl, k.d);
   // zatrpavanje = jama − prostor koji zauzima objekt (tlocrt × dubina) − šljunak izvan tlocrta; nasip = cijelo dno × debljina
   const Vzat = Math.max(0, V - A0 * k.d - (Ab - A0) * sl);
@@ -437,7 +467,8 @@ export function pitGeom(m, x) {
   // pravokutnik to su mjere opisanog pravokutnika (najveća širina i duljina)
   const box = (P) => { const xs = P.map((q) => q[0]), zs = P.map((q) => q[1]); return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...zs), y1: Math.max(...zs), X: Math.max(...xs) - Math.min(...xs), Y: Math.max(...zs) - Math.min(...zs) }; };
   const bb = box(bottom), bt = box(top), rect = Math.abs(bb.X * bb.Y - Ab) < 1e-6 * Math.max(1, Ab);
-  return { ...k, bottom, top, A0, Ab, At, V, X: bb.X, Y: bb.Y, Z: k.d, Xt: bt.X, Yt: bt.Y, boxB: bb, rect, Vsl: Ab * sl, Vzat, Vodvoz: Math.max(0, V - (k.zat ? Vzat : 0)), per0: polyL(m.fp), perB: polyL(bottom), perT: polyL(top), wallA: (polyL(bottom) + polyL(top)) / 2 * Math.hypot(k.d, k.d * k.n) };
+  const fits = m.fp.every((q) => inPoly(bottom, q, 0.02)); // stane li objekt u dno jame (kod ručnog obrisa nije zajamčeno)
+  return { ...k, bottom, top, A0, Ab, At, V, X: bb.X, Y: bb.Y, Z: k.d, Xt: bt.X, Yt: bt.Y, boxB: bb, rect, manual: !!k.obris, fits, Vsl: Ab * sl, Vzat, Vodvoz: Math.max(0, V - (k.zat ? Vzat : 0)), per0: polyL(m.fp), perB: polyL(bottom), perT: polyL(top), wallA: (polyL(bottom) + polyL(top)) / 2 * Math.hypot(k.d, k.d * k.n) };
 }
 // pokos kao omjer visina : širina (npr. 0,5 → „2:1”), za ispis
 export const pokosTxt = (n) => (!(n > 0) ? 'okomite stranice' : 'pokos ' + (n >= 1 ? '1:' + f2(n).replace(/,00$/, '').replace(/(,\d)0$/, '$1') : f2(1 / n).replace(/,00$/, '').replace(/(,\d)0$/, '$1') + ':1'));
