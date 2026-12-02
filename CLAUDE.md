@@ -185,3 +185,12 @@
   Shift = vodoravno/okomito po većem pomaku, duljina uz miš, broj + Enter = točna duljina, klik na prvu točku/Enter/dvoklik zatvara,
   Backspace/desni klik briše točku, Esc odustaje). Zakrenut model (swap) se u skici crta kako stoji na nacrtu: (u, v) = (z, −x).
   Alat asistenta `iskop`: `sirinaX`, `duljinaY`, `poTlocrtu`. Test: `tests/iskop.test.mjs`.
+- AI asistent (v0.36): upute su `aiSystem()` = {stat: uloga, karta programa (ZGRADA ≠ JAMA ≠ IZVEDBA ≠ TROŠKOVNIK ≠ UGOVOR ≠ NACRT),
+  koji alat za što s primjerima, način rada; dyn: `aiStanje()` = stvarno stanje projekta (zgrada i izvor, jama X/Y/Z/obujam/tlo,
+  izvedba, troškovnik, grupe, faze, kartica)}. Na webu idu kao prave sistemske upute (`system`), stalni dio i alati s `cache_control`
+  (predmemorija AI servisa); u prototipu kao uvodna poruka. Povijest razgovora: zadnjih 20 poruka. Alat `model_3d` ne mijenja tip ni
+  dimenzije zgrade iz nacrta ili primjera (ni bilo koje zgrade u zemljanim radovima) bez `korisnikTraziZgradu: true` – razlog: 1. 12.
+  je asistent jamu „25 × 15 m” napravio promjenom zgrade pročitane s nacrta. Ploča Objekt upozori kad zgrada iz nacrta više nije
+  odabrana. Modeli: glavni `AI_MODEL` (razgovor, čitanje nacrta) i brzi `AI_MODEL_FAST` (wrangler.jsonc, Haiku) za kratke tekstne
+  poslove (`fastTier()`: rečenica u stavke, podaci za ugovor, prijevod naziva); poslužitelj dopušta samo ta dva i naplaćuje po modelu,
+  a preglednik pri grešci brzog modela ponovi upit glavnim. Novi alat ili novo stanje: dopuniti kartu u `aiSystem()` i `aiStanje()`.

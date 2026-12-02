@@ -6,7 +6,7 @@ import { LOGIN_HTML, ADMIN_HTML, SETUP_HTML } from './pages.js';
 const SESSION_DAYS = 30, COOKIE = 'bis_s', DOC_CHUNK = 600000, FILE_CHUNK = 1000000, MAX_DOC = 24e6, MAX_FILE_DB = 40e6, MAX_FILE_R2 = 200e6;
 const MODES = ['gradnja', 'krov', 'zemlja', 'stolarija'];
 // Inačica programa: ista vrijednost stoji u web/app.js (APP_V). Kad se razlikuju, otvorena kartica se sama osvježi.
-export const APP_V = '0.35';
+export const APP_V = '0.36';
 // kratki dijagnostički zapis u bazi (bez osobnih podataka osim korisničkog imena): što poslužitelj vidi i što je zadnje pošlo krivo
 const diag = (env, k, o) => env.DB.prepare('INSERT OR REPLACE INTO diag (k, v, t) VALUES (?, ?, ?)').bind(k, JSON.stringify(o).slice(0, 1500), Date.now()).run().catch(() => {});
 // AI (v0.22): ključ je tajna ANTHROPIC_API_KEY na Workeru; preglednik ga nikad ne vidi. Model i mjesečni limit po korisniku
@@ -15,6 +15,8 @@ const diag = (env, k, o) => env.DB.prepare('INSERT OR REPLACE INTO diag (k, v, t
 const AI_URL = 'https://api.anthropic.com/v1/messages', AI_VERSION = '2023-06-01', AI_MAX_BODY = 16e6;
 const AI_PRICES = { 'claude-sonnet-5-5': { in: 2.0, out: 10.0, cacheRead: 0.10, cacheWrite: 2.5 }, 'claude-haiku-5-5': { in: 0.10, out: 0.50, cacheRead: 0.01, cacheWrite: 0.125 } };
 const aiModel = (env) => (AI_PRICES[env.AI_MODEL] ? env.AI_MODEL : 'claude-sonnet-5-5');
+// brzi model za kratke tekstne poslove (rečenica u stavke, podaci za ugovor, prijevod naziva); razgovor i čitanje nacrta idu glavnom
+const aiModelFast = (env) => (AI_PRICES[env.AI_MODEL_FAST] && env.AI_MODEL_FAST !== aiModel(env) ? env.AI_MODEL_FAST : null);
 const aiCap = (env, u) => (u.ai_cap !== null && u.ai_cap !== undefined ? +u.ai_cap : Math.max(0, +(env.AI_MONTHLY_CAP_USD || 15)));
 const month = () => today().slice(0, 7);
 // AI je uključen ako Worker ima vlastiti ključ ili je povezan s posrednikom bridgeline-agent-proxy (servisna veza AI_PROXY).
@@ -134,12 +136,14 @@ async function ai(request, env, me) {
   // odgovor 401 je u svim inačicama programa znak za ponovno učitavanje stranice, a prijava ostaje valjana.
   if (!request.headers.get('x-app-v')) { await diag(env, 'stari_klijent', { korisnik: me.username }); return err('Program je nadograđen. Stranica se učitava ponovno.', 401); }
   if (!aiOn(env)) return err('AI na ovoj adresi još nije uključen.', 503);
-  const model = aiModel(env), mo = month();
+  const mo = month();
   const spent = await env.DB.prepare('SELECT cost_usd FROM ai_month WHERE user_id = ? AND month = ?').bind(me.id, mo).first();
   if (me.role !== 'admin' && spent && spent.cost_usd >= aiCap(env, me)) return err('Dosegnut je mjesečni limit AI-ja za ovaj račun. Javite se Bridgeline Intelligence Systems.', 402);
   const buf = await request.arrayBuffer(); if (!buf.byteLength || buf.byteLength > AI_MAX_BODY) return err('Zahtjev je prazan ili prevelik.', 413);
   const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(90, buf.byteLength)));
-  if (!head.startsWith('{"model":"' + model + '",')) return err('Model nije dopušten.', 400);
+  // dopušteni su samo glavni i brzi model koje zadaje vlasnik (varijable AI_MODEL i AI_MODEL_FAST)
+  const hm = head.match(/^\{"model":"([a-z0-9.-]{1,60})",/), model = hm && [aiModel(env), aiModelFast(env)].includes(hm[1]) ? hm[1] : null;
+  if (!model) return err('Model nije dopušten.', 400);
   let up;
   if (env.ANTHROPIC_API_KEY) up = await fetch(AI_URL, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': AI_VERSION }, body: buf });
   else {
@@ -262,7 +266,7 @@ export default {
       }
       if (path === '/api/me') {
         await diag(env, 'me', { v: APP_V, klijent: request.headers.get('x-app-v') || 'stari', ai: aiOn(env), posrednik: !!env.AI_PROXY, bazaPosrednika: !!env.PROXY_DB, vlastitiKljuc: !!env.ANTHROPIC_API_KEY, korisnik: me.username });
-        return json({ ...pub(me), ai: aiOn(env), aiModel: aiModel(env), v: APP_V });
+        return json({ ...pub(me), ai: aiOn(env), aiModel: aiModel(env), aiModelFast: aiModelFast(env), v: APP_V });
       }
       if (path === '/api/ai' && method === 'POST') return await ai(request, env, me);
       if (path === '/api/password' && method === 'POST') {

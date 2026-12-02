@@ -14,7 +14,7 @@
   // AI ide preko postojećeg posrednika (isti AI račun i isti pregled potrošnje kao Agent za stolariju)
   "services": [{ "binding": "AI_PROXY", "service": "bridgeline-agent-proxy" }],
   // Vlastiti ključ (tajna ANTHROPIC_API_KEY) nije potreban; ako se ikad doda, ima prednost pred posrednikom
-  "vars": { "AI_MODEL": "claude-sonnet-5-5", "AI_MONTHLY_CAP_USD": "15" },
+  "vars": { "AI_MODEL": "claude-sonnet-5-5", "AI_MODEL_FAST": "claude-haiku-5-5", "AI_MONTHLY_CAP_USD": "15" },
   "keep_vars": true,
   "observability": { "enabled": true }
 }

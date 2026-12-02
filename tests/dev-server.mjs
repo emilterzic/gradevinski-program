@@ -8,11 +8,13 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..'), env = makeEnv(
 // BIS_MOCK_AI=1: lažni AI servis za provjeru petlje alata (prvi odgovor traži alat dodaj_stavke, drugi završava tekstom)
 // i čitanja nacrta; BIS_MOCK_AI=rez reže popise otvora. GET /__mock vraća popis upita za pročelja.
 const mockLog = [];
+env.AI_MODEL_FAST = process.env.BIS_MODEL_FAST === '0' ? undefined : 'claude-haiku-5-5'; // kao u wrangler.jsonc
 if (process.env.BIS_MOCK_AI) {
   env.ANTHROPIC_API_KEY = 'lokalni-test'; const real = globalThis.fetch;
   globalThis.fetch = async (u, o) => {
     if (String(u) !== 'https://api.anthropic.com/v1/messages') return real(u, o);
     const b = JSON.parse(new TextDecoder().decode(o.body)), last = b.messages[b.messages.length - 1], usage = { input_tokens: 2000, output_tokens: 300 };
+    mockLog.push({ korak: 'zahtjev', model: b.model, sustav: Array.isArray(b.system) ? b.system.map((x) => ({ duljina: x.text.length, predmemorija: !!x.cache_control, pocetak: x.text.slice(0, 60) })) : null, alata: (b.tools || []).length, alatPredmemorija: !!(b.tools || []).slice(-1)[0]?.cache_control, prvaPoruka: String(typeof b.messages[0].content === 'string' ? b.messages[0].content : '').slice(0, 60) });
     const hasImg = Array.isArray(last.content) && last.content.some((c) => c.type === 'image'), isResult = Array.isArray(last.content) && last.content.some((c) => c.type === 'tool_result');
     const txt = Array.isArray(last.content) ? (last.content.find((c) => c.type === 'text') || {}).text || '' : last.content;
     let content;

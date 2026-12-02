@@ -1,4 +1,4 @@
-// BIS program – v0.35
+// BIS program – v0.36
 // Nacrt (PDF + mjerenje) → stavke (AI prijedlog / ručno / izmjereno / potvrđeno) → troškovnik → ugovor, uz AI asistenta.
 import * as pdfjsLib from './lib/pdf.min.js';
 import * as MD from './model.js'; // model objekta, opcije izvedbe s okvirnim cijenama, količine, informativna statika
@@ -284,6 +284,9 @@ const AI_JEZIK = LANG === 'hr' ? 'Sve napomene i nazive piši na hrvatskom jezik
 // Nazivi koje je AI pročitao s nacrta (dijelovi zgrade, pročelja) nisu u rječniku: kad se projekt otvori na drugom jeziku, AI ih
 // jednom prevede u pozadini (bez AI-ja ostaju kakvi jesu i pokušava se pri sljedećem otvaranju). P.aiLang = jezik tih naziva.
 const JEZ = { hr: ['hrvatskog', 'hrvatski'], en: ['engleskog', 'engleski'] };
+// kratki tekstni poslovi (rečenica u stavke, podaci za ugovor, prijevod naziva) idu bržem i jeftinijem modelu kad ga poslužitelj nudi;
+// razgovor s asistentom i čitanje nacrta ostaju na glavnom modelu
+const fastTier = () => (WEB && WEB.aiModelFast ? 'fast' : 'default');
 let namesBusy = false;
 async function relangNames() {
   const p = P; if (!p || namesBusy || aiModelBusy) return;
@@ -295,7 +298,7 @@ async function relangNames() {
   if (!names.length) { p.aiLang = LANG; return; }
   if (!cap.sample) return;
   namesBusy = true; let r = null;
-  try { r = await askJson(`Prevedi nazive dijelova zgrade i pročelja s nacrta s ${JEZ[from]?.[0] || from} na ${JEZ[LANG]?.[1] || LANG} jezik. Zadrži veličinu slova (naziv pisan velikim slovima ostaje velikim slovima), oznake i brojeve. Ako je naziv već na ${JEZ[LANG]?.[1] || LANG}m, vrati ga nepromijenjenog. Vrati {"t": [prijevodi istim redom]}.\nNazivi: ${JSON.stringify(names)}`, [], 'default'); }
+  try { r = await askJson(`Prevedi nazive dijelova zgrade i pročelja s nacrta s ${JEZ[from]?.[0] || from} na ${JEZ[LANG]?.[1] || LANG} jezik. Zadrži veličinu slova (naziv pisan velikim slovima ostaje velikim slovima), oznake i brojeve. Ako je naziv već na ${JEZ[LANG]?.[1] || LANG}m, vrati ga nepromijenjenog. Vrati {"t": [prijevodi istim redom]}.\nNazivi: ${JSON.stringify(names)}`, [], fastTier()); }
   catch (e) { console.warn('prijevod naziva', e); } finally { namesBusy = false; }
   if (P !== p) return; // u međuvremenu je otvoren drugi projekt
   const out = Array.isArray(r?.t) && r.t.length === names.length ? r.t : null; if (!out) return;
@@ -882,7 +885,7 @@ async function krovParse(text) {
   const unitOf = (u) => { u = String(u || '').toLowerCase(); if (US) { if (/cu(bic)?\.? ?y|^cy$|yd³|yard/.test(u)) return 'cu yd'; if (/sq(uare)?\.? ?f|^sf$|ft²/.test(u)) return 'sq ft'; if (/^(ft|lf|feet|foot|linear f)/.test(u)) return 'ft'; } return /m3|m³|kubi|cubic m/.test(u) ? 'm³' : /m2|m²|kvadrat/.test(u) ? 'm²' : /^h$|sat/.test(u) ? 'h' : /^m$|metar|metara|dužn/.test(u) ? 'm' : /pau/.test(u) ? 'paušal' : /sat/.test(u) ? 'sat' : 'kom'; };
   if (cap.sample) {
     try {
-      const Q = krovQ(), r = await askJson(`${TM().tko || 'Izvođač radova'} diktira stavke ponude. Iz teksta izdvoji stavke. Vrati {"stavke": [{"opis": puni stručni opis stavke ${LANG === 'hr' ? 'na hrvatskom' : 'na engleskom'}, "kolicina": broj ili null, "jedinica": "m²" | "m" | "kom" | "paušal" | "sat", "cijena": jedinična cijena u eurima ili null}]}.${isKrov() ? ` Ako količina nije rečena, a stavka se odnosi na cijelu krovnu plohu, stavi ${Q ? r2(Q.roofA) : 'null'}.` : ''} Ništa ne izmišljaj.\n\nTekst: ${text}`, [], 'default');
+      const Q = krovQ(), r = await askJson(`${TM().tko || 'Izvođač radova'} diktira stavke ponude. Iz teksta izdvoji stavke. Vrati {"stavke": [{"opis": puni stručni opis stavke ${LANG === 'hr' ? 'na hrvatskom' : 'na engleskom'}, "kolicina": broj ili null, "jedinica": "m²" | "m" | "kom" | "paušal" | "sat", "cijena": jedinična cijena u eurima ili null}]}.${isKrov() ? ` Ako količina nije rečena, a stavka se odnosi na cijelu krovnu plohu, stavi ${Q ? r2(Q.roofA) : 'null'}.` : ''} Ništa ne izmišljaj.\n\nTekst: ${text}`, [], fastTier());
       const out = (Array.isArray(r.stavke) ? r.stavke : []).filter((q) => q && q.opis).map((q) => ({ desc: q.opis, unit: unitOf(q.jedinica), qty: +q.kolicina || 0, price: +q.cijena || 0 }));
       if (out.length) return out;
     } catch (e) { console.warn(e); }
@@ -1391,7 +1394,7 @@ function krovUgovorExtras() {
     if (!cap.sample) return toast('AI ovdje nije dostupan: upiši podatke u polja ispod.');
     if (dictOn) cap.dict.stop().catch(() => {}); $('#ugFill').disabled = true;
     try {
-      const r = await askJson(`Iz teksta izdvoji podatke za ugovor između naručitelja i izvođača radova. Vrati JSON samo s poljima koja su u tekstu izričito navedena: {"investitor": ime ili naziv naručitelja, "investitorAdr": adresa naručitelja, "investitorOib": OIB naručitelja, "gradjevina": opis građevine (npr. obiteljska kuća), "lokacija": adresa građevine, "mjesto": mjesto sklapanja ugovora, "pocetak": datum početka radova kako je rečen, "trajanjeDana": broj radnih dana, "avansPct": postotak predujma, "jamstveniRokGod": jamstvo u godinama, "izvodjac": naziv izvođača, "izvodjacAdr": adresa izvođača, "izvodjacOib": OIB izvođača}. Ništa ne izmišljaj i ne dopunjuj.\n\nTekst: ${txt}`, [], 'default');
+      const r = await askJson(`Iz teksta izdvoji podatke za ugovor između naručitelja i izvođača radova. Vrati JSON samo s poljima koja su u tekstu izričito navedena: {"investitor": ime ili naziv naručitelja, "investitorAdr": adresa naručitelja, "investitorOib": OIB naručitelja, "gradjevina": opis građevine (npr. obiteljska kuća), "lokacija": adresa građevine, "mjesto": mjesto sklapanja ugovora, "pocetak": datum početka radova kako je rečen, "trajanjeDana": broj radnih dana, "avansPct": postotak predujma, "jamstveniRokGod": jamstvo u godinama, "izvodjac": naziv izvođača, "izvodjacAdr": adresa izvođača, "izvodjacOib": OIB izvođača}. Ništa ne izmišljaj i ne dopunjuj.\n\nTekst: ${txt}`, [], fastTier());
       const keys = ['investitor', 'investitorAdr', 'investitorOib', 'gradjevina', 'lokacija', 'mjesto', 'pocetak', 'trajanjeDana', 'avansPct', 'jamstveniRokGod', 'izvodjac', 'izvodjacAdr', 'izvodjacOib']; let n = 0;
       pushUndo(); keys.forEach((k) => { const v = r[k]; if (v !== undefined && v !== null && String(v).trim() !== '') { P.meta[k] = typeof v === 'number' ? v : String(v).trim(); n++; } });
       if (n) { P.contract = null; touch(false); renderUgovor(); toast(`Popunjeno polja: ${n}. Provjeri prije potpisa.`); } else { $('#ugFill').disabled = false; toast('U tekstu nisam našao podatke za ugovor.'); }
@@ -1804,6 +1807,7 @@ function objektHtml() {
   const d = curDims(), T = typeOf(), Q = MD.quantities(P.model), sp = P.modelType === 'ai' && P.modelSpec ? P.modelSpec : null, PB = sp ? MD.partBoxes(sp) : [];
   const F = [['W', 'Širina (m)'], ['D', 'Dubina (m)'], ['floors', 'Broj etaža'], ['storeyH', 'Visina etaže (m)'], ['pitch', 'Nagib krova (°)'], ['ov', 'Prepust krova (m)']];
   return `<details class="ogrp" data-g="objekt" ${openGrp.has('objekt') ? 'open' : ''}><summary><span class="gn">Objekt i dimenzije</span><span class="gv">${esc(tx(T.n))}${P.model.resized ? ' ' + tx('(izmijenjeno)') : ''}</span><span class="gc">${fq(d.W)} × ${fq(d.D)} m · ${etz(d.floors)}</span></summary>
+    ${(P.modelSpec || P.modelBase) && P.modelType !== 'ai' ? `<p class="note isk-warn" role="status">Zgrada trenutno nije model pročitan s nacrta. Vrati ga klikom na „Iz nacrta (AI)”.</p>` : ''}
     <div class="opts">${MD.TYPES.filter((t) => (!t.demo || hasDemo()) && (!t.ai || P.modelBase || P.modelSpec)).map((t) => `<button class="opt" data-ty="${t.id}" aria-pressed="${t.id === T.id}"><span class="on">${esc(t.n)}</span><span class="pr">${t.d ? etz(t.d.floors) : ''}</span><span class="nt">${t.d ? `${fq(t.d.W)} × ${fq(t.d.D)} m, etaža ${fq(t.d.storeyH)} m` : esc(t.note)}</span></button>`).join('')}
       ${sp ? `<div class="dims">${[['W', 'Širina podnožja (m)'], ['D', 'Dubina podnožja (m)']].map(([k, l]) => `<label for="dm_${k}">${l}<input id="dm_${k}" data-dm="${k}" inputmode="decimal" value="${uLenIn(d[k])}"></label>`).join('')}</div>
         ${sp.parts.map((p, i) => `<div class="part" data-part="${i}"><b>${i + 1}. <input class="pn" data-pf="name" value="${esc(p.name)}" aria-label="Naziv dijela"></b>
@@ -2412,18 +2416,61 @@ function itemsForAi() {
   const rb = rbMap();
   return P.items.map((i) => ({ id: i.id, rb: rb[i.id], grupa: groupOf(i.group).n, opis: i.desc, jed: i.unit, kolicina: i.qty, cijena: i.price, faza: i.phase, status: i.status, izvedba: !!i.slot }));
 }
-function systemPrompt() {
-  const t = totals();
-  return `Ti si AI asistent u građevinskom programu za izradu troškovnika i ugovora (Hrvatska, EU). Korisnik je ${role === 'izvodjac' || isTrade() ? 'IZVOĐAČ radova (upisuje jedinične cijene, radi ponudu i ugovor)' : 'PROJEKTANT (radi opise stavki i količine, projektantski troškovnik)'}.
-${LANG === 'en' ? 'Odgovaraj kratko, NA ENGLESKOM (korisnik koristi englesko sučelje): i odgovore i opise stavki, obrazloženja i tekst ugovora piši na engleskom, s jedinicama ea, LS, set umjesto kom, paušal, kompl.' : 'Odgovaraj kratko, na hrvatskom.'}${US ? ' Korisnik koristi AMERIČKE JEDINICE: u odgovorima piši duljine u stopama i inčima, površine u sq ft, obujme u cu yd. Alati i podaci su uvijek metrički: vrijednosti koje dobiješ od alata su u m, m², m³, a alatima šalješ metričke vrijednosti (1 ft = 0,3048 m, 1 in = 0,0254 m, 1 sq ft = 0,0929 m², 1 cu yd = 0,7646 m³; cijena po cu yd × 1,308 = cijena po m³).' : ''} Kad korisnik traži promjenu troškovnika (dodaj, promijeni, obriši, cijena, faza), ODMAH je napravi alatima, a u odgovoru kratko reci što si napravio. Sve što ti dodaš ili promijeniš ostaje označeno kao AI prijedlog dok korisnik ne potvrdi.
-Pravila: količine računaj iz podataka s nacrta (kote, površine, sastavi slojeva) i UVIJEK upiši obrazloženje izračuna u polje "obrazlozenje". Ako podatak ne možeš pouzdano odrediti, upiši količinu 0 i u obrazloženju reci kako je izmjeriti. Ne izmišljaj: jasno razlikuj izračun od procjene. Cijene su u EUR bez PDV-a (PDV 25 %). Ne obećavaj pravnu valjanost ugovora.
-Vrste radova (grupa): ${GROUPS.map((g) => g.id + ' = ' + g.n).join('; ')}.
-Faze: ${P.phases.map((p) => p.id + ' = ' + p.n).join('; ')}.${isTrade() ? `\nVRSTA PROGRAMA: ${TM().n.toUpperCase()}. Korisnik je: ${TM().tko}. Radi ponudu samo za svoju struku. Nove stavke stavljaj samo u skupine ${TM().groups.join(', ')}; ostale stavke projekta se u ovoj vrsti ne prikazuju i ne zbrajaju. Ugovor: ${TM().ugovor}.` : ''}
-Projekt: "${P.name}". Građevina: ${P.meta.gradjevina || 'nije upisano'}. Lokacija: ${P.meta.lokacija || 'nije upisano'}.
-Dokumenti projekta: ${P.docs.map((d) => d.name + (d.id === P.docId ? ' (otvoren)' : '')).join('; ') || 'nema'}. 3D model iz nacrta slaže se gumbom „AI: složi 3D model iz nacrta” (ti ga ne možeš pokrenuti alatom).\nObjekt (alat model_3d mijenja vrstu i dimenzije): ${P.model ? typeOf().n + ', ' + Object.entries(MD.modelDims(P.model)).map(([k, v]) => k + '=' + v).join(', ') : '3D model još ne postoji'}.
-Izvedba (alat odaberi_izvedbu mijenja 3D model i pripadne stavke s okvirnim cijenama): ${MD.BUILD_KEYS.map((k) => k + '=' + P.build[k]).join(', ')}, seizmika=${P.build.seizmika || 'nije odabrano'}. Provjera statike u programu je informativna: uvijek napomeni da konstrukciju dokazuje ovlašteni statičar; šuplja opeka s vodoravnim šupljinama nije nosiva u potresnom području.
-Trenutno: ${P.items.length} stavki, ${t.ai} čeka potvrdu, ukupno bez PDV-a ${eur(t.sum)}. Otvorena kartica: ${view}${pdfDoc ? `, nacrt stranica ${curPage}/${pdfDoc.numPages} "${pageInfo[curPage]?.title}"` : ', nema nacrta'}.`;
+// Upute asistentu u dva dijela: stalni (uloga, karta programa, koji alat za što, način rada; na webu se sprema u predmemoriju AI
+// servisa) i stanje projekta (mijenja se svakim pitanjem). Asistent mora razlikovati ZGRADU od JAME: 1. 12. je za „duljinu 15 m,
+// širinu 25 i dubinu 7 m” jame promijenio dimenzije zgrade pročitane s nacrta. Zato i alat model_3d to sad odbija bez izričitog zahtjeva.
+function aiSystem() {
+  const stat = `Ti si AI asistent u BIS programu (Bridgeline Intelligence Systems) za građevinske troškovnike, ponude, 3D modele iz nacrta, zemljane radove i ugovore (Hrvatska, EU). Radiš kao iskusan hrvatski inženjer gradilišta i troškovničar: znaš opise radova po uobičajenim normativima, kategorije tla (I.–VII.), rastresitost, redoslijed radova, okvirne cijene na hrvatskom tržištu i što sve ide u ponudu. Misliš kao stručnjak: prije odgovora provjeriš je li ono što računaš smisleno (red veličine, jedinice, zbroj).
+${LANG === 'en' ? 'Odgovaraj kratko, NA ENGLESKOM (korisnik koristi englesko sučelje): i odgovore i opise stavki, obrazloženja i tekst ugovora piši na engleskom, s jedinicama ea, LS, set umjesto kom, paušal, kompl.' : 'Odgovaraj kratko, na hrvatskom.'}${US ? ' Korisnik koristi AMERIČKE JEDINICE: u odgovorima piši duljine u stopama i inčima, površine u sq ft, obujme u cu yd. Alati i podaci su uvijek metrički: vrijednosti koje dobiješ od alata su u m, m², m³, a alatima šalješ metričke vrijednosti (1 ft = 0,3048 m, 1 in = 0,0254 m, 1 sq ft = 0,0929 m², 1 cu yd = 0,7646 m³; cijena po cu yd × 1,308 = cijena po m³).' : ''}
+
+KAKO JE PROGRAM SLOŽEN (ovo su različite stvari, ne miješaj ih):
+1. ZGRADA (objekt, 3D model): tlocrt, etaže, visine, krov, otvori, balkoni. Izvor: AI čitanje nacrta, primjer ili dimenzije koje je zadao korisnik. Mijenja se alatom model_3d.
+2. JAMA (iskop, zemljani radovi) ispod zgrade. Dno jame = tlocrt zgrade + radni prostor sa svake strane, ili ručni obris koji je zadao korisnik. Mjere jame: X = širina (vodoravno na nacrtu), Y = duljina (druga stranica), Z = dubina; pokos stranica; vrsta tla s cijenom po m³ i vlastite vrste tla korisnika; šljunak, zatrpavanje, drenaža. Mijenja se SAMO alatom iskop.
+3. IZVEDBA: odluke (tlo, temelji, konstrukcija, krov, fasada, stolarija…) koje mijenjaju 3D model i pune stavke troškovnika okvirnim cijenama. Alat odaberi_izvedbu.
+4. TROŠKOVNIK / PONUDA: stavke (opis, jedinica, količina, cijena, obrazloženje). Alati popis_stavki, dodaj_stavke, promijeni_stavku, obrisi_stavke, upisi_cijene, dodaj_fazu. Stavke iskopa, odvoza, nasipa, zatrpavanja i drenaže nastaju iz jame: mijenjaj ih kroz alat iskop, ne ručno.
+5. UGOVOR: tekst_ugovora, zamijeni_ugovor, podaci_projekta (stranke, OIB, adrese, rokovi).
+6. NACRT (PDF): popis_nacrta, tekst_nacrta (kote, nazivi prostorija, površine sa stranice). 3D model iz nacrta korisnik slaže gumbom „AI: složi 3D model iz nacrta” (ti ga ne pokrećeš).
+
+KOJI ALAT ZA ŠTO:
+- „širina”, „duljina”, „dubina”, „jama”, „iskop”, „kubikaža iskopa”, „N puta M metara” u zemljanim radovima → alat iskop (sirinaX, duljinaY, dubina). Primjer: „promijeni duljinu na 15 m, širinu na 25 i dubinu stavi 7 m” = iskop { sirinaX: 25, duljinaY: 15, dubina: 7 }. „Vrati jamu na tlocrt” = iskop { poTlocrtu: true }.
+- Zgradu (model_3d: tip ili dimenzije) mijenjaj SAMO kad korisnik izričito govori o zgradi, kući, objektu, etažama, visini zgrade ili krovu; tada pošalji korisnikTraziZgradu: true. Model pročitan s nacrta nikad ne zamjenjuj drugom vrstom objekta osim na izričit zahtjev. Ako nije jasno misli li korisnik na zgradu ili na jamu: u vrsti programa Zemljani radovi misli na jamu; inače pitaj jednim kratkim pitanjem.
+- Vrsta tla i cijena iskopa po m³ → iskop (tlo ili vrsteTla), ne upisi_cijene.
+- Alati iskop, odaberi_izvedbu i popis_stavki bez argumenata vraćaju trenutno stanje: kad nisi siguran, prvo pročitaj stanje, pa tek onda mijenjaj.
+
+KAKO RADIŠ:
+- Jasan zahtjev izvrši odmah alatima, bez traženja dopuštenja (jedan zahtjev može trebati više alata). Sve što napraviš ostaje AI prijedlog i korisnik ga poništava gumbom „Poništi AI”.
+- Pitaj samo kad nedostaje podatak koji ne smiješ pretpostaviti (dubina iskopa, cijena koju korisnik nije rekao, podaci stranaka) ili kad zahtjev može značiti dvije različite stvari koje se teško vraćaju.
+- Nakon izmjene javi STVARNE brojeve iz rezultata alata, ne svoje procjene. Ako alat vrati grešku, reci to jasno i predloži sljedeći korak. Nikad ne tvrdi da si nešto napravio ako alat nije vratio ok.
+- Glasovni unos ima greške prepoznavanja („escalation” = excavation, „bit” = pit, „kubika” = m³): shvati namjeru. Brojeve uzmi točno kako ih je korisnik rekao (1,73 m je 1,73 m; „2 m dublje” je trenutna dubina + 2 m).
+- Kad je nešto stručno rizično (npr. okomite stranice duboke jame, objekt ne stane u jamu, cijena daleko od uobičajene), reci to u jednoj rečenici: razupiranje ili pokos određuju projekt i propisi zaštite na radu; program računa količine, ne dokazuje stabilnost.
+- Odgovor: prvo rezultat, zatim najviše nekoliko kratkih točaka s brojevima i jedinicama, na kraju jedan koristan sljedeći korak ako postoji. Bez uvoda i bez ponavljanja pitanja.
+Pravila troškovnika: količine računaj iz podataka s nacrta (kote, površine, sastavi slojeva) i UVIJEK upiši obrazloženje izračuna u polje "obrazlozenje". Ako podatak ne možeš pouzdano odrediti, upiši količinu 0 i u obrazloženju reci kako je izmjeriti. Ne izmišljaj: jasno razlikuj izračun od procjene. Cijene su u EUR bez PDV-a (PDV 25 %). Ne obećavaj pravnu valjanost ugovora. Provjera statike u programu je informativna: konstrukciju dokazuje ovlašteni statičar; šuplja opeka s vodoravnim šupljinama nije nosiva u potresnom području.`;
+  return { stat, dyn: aiStanje() };
 }
+// stanje projekta za asistenta: kratko, samo činjenice koje mu trebaju da ne mora nagađati
+function aiStanje() {
+  const t = totals(), L = [];
+  L.push(`Korisnik je ${role === 'izvodjac' || isTrade() ? 'IZVOĐAČ radova (upisuje jedinične cijene, radi ponudu i ugovor)' : 'PROJEKTANT (radi opise stavki i količine, projektantski troškovnik)'}.`);
+  L.push(`Vrsta programa: ${isTrade() ? TM().n + ' (' + TM().tko + '; nove stavke samo u skupine ' + TM().groups.join(', ') + '; ugovor: ' + TM().ugovor + ')' : 'cijela gradnja'}.`);
+  L.push(`Projekt: "${P.name}". Građevina: ${P.meta.gradjevina || 'nije upisano'}. Lokacija: ${P.meta.lokacija || 'nije upisano'}. Investitor: ${P.meta.investitor || 'nije upisano'}.`);
+  if (P.model) {
+    const d = curDims(), src = P.modelType === 'ai' ? 'pročitana s nacrta (AI)' : typeOf().demo ? 'primjer iz nacrta' : 'zadana vrstom objekta i dimenzijama';
+    const parts = P.modelType === 'ai' && P.modelSpec ? P.modelSpec.parts.map((q) => `${q.name || 'dio'} (${q.floors} etaže)`).join('; ') : '';
+    L.push(`ZGRADA: ${typeOf().n}, ${src}; ${fq(d.W)} × ${fq(d.D)} m, etaža ${MD.floorsAll(P.model)}, visina ${fq(r2(MD.topOf(P.model)))} m${parts ? '; dijelovi: ' + parts : ''}.${(P.modelSpec || P.modelBase) && P.modelType !== 'ai' ? ' UPOZORENJE: projekt ima model zgrade pročitan s nacrta, ali je trenutno zamijenjen drugom vrstom objekta (vraća se tipom ai u alatu model_3d, samo na zahtjev korisnika).' : ''}`);
+  } else L.push('ZGRADA: 3D model još ne postoji (korisnik učitava nacrt i slaže model ili zadaje vrstu i dimenzije).');
+  const g = iskopQ();
+  if (g) {
+    const tl = MD.optOf('tlo', P.build.tlo), sp = MD.tlaSplit(g.V, g.tla);
+    L.push(`JAMA: širina X ${fq(r2(g.X))} m × duljina Y ${fq(r2(g.Y))} m × dubina Z ${fq(g.d)} m; dno ${fq(r2(g.Ab))} m²; obujam ${fq(r2(g.V))} m³ (sraslo); ${MD.pokosTxt(g.n)}${g.n > 0 ? `, vrh ${fq(r2(g.Xt))} × ${fq(r2(g.Yt))} m` : ''}; ${g.manual ? 'obris zadan ručno' + (g.fits ? '' : ' (zgrada NE stane u dno jame)') : 'radni prostor ' + fq(g.rp) + ' m oko zgrade'}; odvoz ${fq(r2(g.Vodvoz * rastK()))} m³ rastresito; tlo: ${tl.n} ${fq(tl.p)} €/m³${sp ? '; vlastite vrste tla: ' + sp.L.map((x, i) => `${x.n || 'bez naziva'} ${x.p == null ? 'bez cijene' : fq(x.p) + ' €/m³'} ${fq(r2(sp.q[i]))} m³`).join(', ') : ''}; šljunak ${fq(g.sl)} m, zatrpavanje ${g.zat ? 'da' : 'ne'}, drenaža ${g.dren ? 'da' : 'ne'}.`);
+  } else L.push('JAMA: iskop nije zadan (dubinu uvijek zadaje korisnik).');
+  L.push(`Izvedba: ${MD.BUILD_KEYS.map((k) => k + '=' + P.build[k]).join(', ')}, seizmika=${P.build.seizmika || 'nije odabrano'}.`);
+  L.push(`Troškovnik: ${ITEMS().length} stavki, ${t.ai} čeka potvrdu, ukupno bez PDV-a ${eur(t.sum)}.`);
+  L.push(`Vrste radova (grupa): ${GROUPS.map((x) => x.id + ' = ' + x.n).join('; ')}.`);
+  L.push(`Faze: ${P.phases.map((x) => x.id + ' = ' + x.n).join('; ')}.`);
+  L.push(`Dokumenti: ${P.docs.map((x) => x.name + (x.id === P.docId ? ' (otvoren)' : '')).join('; ') || 'nema'}. Otvorena kartica: ${view}${pdfDoc ? `, nacrt stranica ${curPage}/${pdfDoc.numPages} "${pageInfo[curPage]?.title || ''}"` : ', nema nacrta'}.`);
+  return 'STANJE PROJEKTA SADA:\n' + L.join('\n');
+}
+function systemPrompt() { const a = aiSystem(); return a.stat + '\n\n' + a.dyn; }
 let aiLog = [];
 function aiTools() {
   const findItem = (id) => P.items.find((i) => i.id === id);
@@ -2444,8 +2491,11 @@ function aiTools() {
     { name: 'popis_nacrta', description: 'Popis stranica nacrta s nazivom i mjerilom.', inputSchema: { type: 'object', properties: {} }, execute: () => pdfDoc ? Object.entries(pageInfo).map(([k, v]) => ({ stranica: Number(k), naziv: v.title, mjerilo: v.ratio ? '1:' + v.ratio : null })) : [] },
     { name: 'podaci_projekta', description: 'Upiši podatke projekta za ugovor (investitor, izvođač, OIB, adrese, lokacija, građevina, rok u danima, jamstva).', inputSchema: { type: 'object', properties: { investitor: { type: 'string' }, investitorOib: { type: 'string' }, investitorAdr: { type: 'string' }, izvodjac: { type: 'string' }, izvodjacOib: { type: 'string' }, izvodjacAdr: { type: 'string' }, gradjevina: { type: 'string' }, lokacija: { type: 'string' }, nadzor: { type: 'string' }, trajanjeDana: { type: 'number' } } },
       execute: (a) => { Object.entries(a || {}).forEach(([k, v]) => { if (k in P.meta) P.meta[k] = v; }); if (P.contract && !P.contract.edited) P.contract.html = contractHtml(); aiLog.push('✎ podaci projekta: ' + Object.keys(a || {}).join(', ')); touch(); return { ok: true }; } },
-    { name: 'model_3d', description: 'Promijeni 3D prikaz objekta: boje (hex, npr. #d9d8d4) za fasada, cokl, krov, stolarija, limarija, teren; ili vrsta objekta (tip: ' + MD.TYPES.map((t) => t.id + ' = ' + t.n).join(', ') + ') i dimenzije (sirina, dubina, etaze, visinaEtaze, nagib, prepust). Dimenzije vrijede i za model iz nacrta; stavke izvedbe u troškovniku se preračunaju.', inputSchema: { type: 'object', properties: { tip: { type: 'string' }, boje: { type: 'object', properties: { fasada: { type: 'string' }, cokl: { type: 'string' }, krov: { type: 'string' }, stolarija: { type: 'string' }, limarija: { type: 'string' }, teren: { type: 'string' } } }, dimenzije: { type: 'object', properties: { sirina: { type: 'number' }, dubina: { type: 'number' }, etaze: { type: 'number' }, visinaEtaze: { type: 'number' }, nagib: { type: 'number' }, prepust: { type: 'number' } } } } },
+    { name: 'model_3d', description: 'ZGRADA (ne jama!): boje (hex, npr. #d9d8d4) za fasada, cokl, krov, stolarija, limarija, teren; ili vrsta objekta (tip: ' + MD.TYPES.map((t) => t.id + ' = ' + t.n).join(', ') + ') i dimenzije zgrade (sirina, dubina, etaze, visinaEtaze, nagib, prepust). Mjere jame/iskopa NIKAD ovim alatom: za njih je alat iskop. Tip i dimenzije mijenjaj samo kad korisnik izričito traži promjenu zgrade, i tada pošalji korisnikTraziZgradu: true. Stavke izvedbe u troškovniku se preračunaju.', inputSchema: { type: 'object', properties: { korisnikTraziZgradu: { type: 'boolean' }, tip: { type: 'string' }, boje: { type: 'object', properties: { fasada: { type: 'string' }, cokl: { type: 'string' }, krov: { type: 'string' }, stolarija: { type: 'string' }, limarija: { type: 'string' }, teren: { type: 'string' } } }, dimenzije: { type: 'object', properties: { sirina: { type: 'number' }, dubina: { type: 'number' }, etaze: { type: 'number' }, visinaEtaze: { type: 'number' }, nagib: { type: 'number' }, prepust: { type: 'number' } } } } },
       execute: async (a = {}) => { ensureModel();
+        // zaštita: zgradu iz nacrta ili primjera (i bilo koju zgradu u zemljanim radovima) ne mijenja se bez izričitog zahtjeva korisnika
+        if ((a.tip || a.dimenzije) && a.korisnikTraziZgradu !== true && P.model && (P.modelType === 'ai' || typeOf().demo || P.mode === 'zemlja'))
+          return { greska: 'Nije promijenjeno: ovo bi promijenilo ZGRADU' + (P.modelType === 'ai' ? ' pročitanu s nacrta' : '') + '. Mjere jame (širina X, duljina Y, dubina) mijenjaj alatom iskop. Zgradu mijenjaj samo ako je korisnik izričito tražio promjenu zgrade; tada ponovi poziv s korisnikTraziZgradu: true.' };
         if (a.tip && MD.TYPES.some((t) => t.id === a.tip && (!t.demo || hasDemo()) && (!t.ai || P.modelBase || P.modelSpec))) { setObjekt(a.tip); undoStack.pop(); aiLog.push('3D: vrsta objekta ' + typeOf().n); }
         if (a.dimenzije) { const d = a.dimenzije, nd = { W: d.sirina, D: d.dubina, floors: d.etaze, storeyH: d.visinaEtaze, pitch: d.nagib, ov: d.prepust }; Object.keys(nd).forEach((k) => nd[k] == null && delete nd[k]); const n = setObjekt(null, nd); undoStack.pop(); { const c = curDims(); aiLog.push(`3D: dimenzije ${fq(c.W)} × ${fq(c.D)} m, etaža ${c.floors}, visina etaže ${fq(c.storeyH)} m` + (n ? ` (${n} stavki izvedbe preračunato)` : '')); } }
         if (a.boje && P.model) { Object.entries(a.boje).forEach(([k, v]) => { if (/^#[0-9a-f]{6}$/i.test(v)) P.model.colors[k] = v; }); aiLog.push('3D: boje ' + Object.keys(a.boje).join(', ')); }
@@ -2493,12 +2543,12 @@ async function sendChat(text, opts = {}) {
   P.chat.push(reply); renderChat();
   pushUndo();
   busy = true; aiLog = []; $('#sendBtn').disabled = true; $('#aiState').textContent = 'radi…';
-  const hist = P.chat.slice(0, -1).filter((m) => m.role === 'user' || m.role === 'assistant').slice(-14);
-  const msgs = [{ role: 'user', content: systemPrompt() + '\n\n(Kontekst sustava. Odgovori „U redu.”)' }, { role: 'assistant', content: 'U redu.' }];
-  for (const m of hist) { const last = msgs[msgs.length - 1]; const c = (m.ask || m.content) + (m.log?.length ? '\n[Napravljeno: ' + m.log.join('; ') + ']' : ''); if (last.role === m.role) last.content += '\n' + c; else msgs.push({ role: m.role, content: c }); }
-  if (msgs[msgs.length - 1].role !== 'user') msgs.push({ role: 'user', content: text });
+  const hist = P.chat.slice(0, -1).filter((m) => m.role === 'user' || m.role === 'assistant').slice(-20);
+  const SY = aiSystem(), msgs = WEB ? [] : [{ role: 'user', content: SY.stat + '\n\n' + SY.dyn + '\n\n(Kontekst sustava. Odgovori „U redu.”)' }, { role: 'assistant', content: 'U redu.' }];
+  for (const m of hist) { const last = msgs[msgs.length - 1]; if (!last && m.role !== 'user') continue; const c = (m.ask || m.content) + (m.log?.length ? '\n[Napravljeno: ' + m.log.join('; ') + ']' : ''); if (last && last.role === m.role) last.content += '\n' + c; else msgs.push({ role: m.role, content: c }); }
+  if (!msgs.length || msgs[msgs.length - 1].role !== 'user') msgs.push({ role: 'user', content: text });
   abortCtl = new AbortController();
-  const o = { tools: aiTools(), signal: abortCtl.signal, cache: false, onText: ({ text: tx }) => { reply.content = tx || '…'; const el = $(`#msgs [data-i="${P.chat.indexOf(reply)}"]`); if (el) { el.firstChild ? (el.firstChild.textContent = reply.content) : (el.textContent = reply.content); $('#msgs').scrollTop = 1e9; } } };
+  const o = { tools: aiTools(), signal: abortCtl.signal, cache: false, ...(WEB ? { system: SY } : {}), onText: ({ text: tx }) => { reply.content = tx || '…'; const el = $(`#msgs [data-i="${P.chat.indexOf(reply)}"]`); if (el) { el.firstChild ? (el.firstChild.textContent = reply.content) : (el.textContent = reply.content); $('#msgs').scrollTop = 1e9; } } };
   if (opts.images) o.images = opts.images;
   if (opts.complex) o.modelTier = 'complex';
   try {
@@ -2662,7 +2712,7 @@ async function onJsonFile(file) {
 // Kad program ne radi unutar claude.ai, a poslužitelj poznaje prijavljenog korisnika (/api/me), podaci se spremaju
 // po korisniku na poslužitelj. Sučelje je isto kao cap.db/cap.assets/cap.dl/cap.dict pa ostatak programa ne zna razliku.
 let WEB = null;
-const APP_V = '0.35'; // ista vrijednost kao APP_V u server/worker.js
+const APP_V = '0.36'; // ista vrijednost kao APP_V u server/worker.js
 // Otvorena kartica ne smije ostati na staroj inačici: kad poslužitelj javi noviju, program spremi rad i sam se osvježi.
 // Isto tako, ako je AI u međuvremenu uključen na poslužitelju, uključuje se i ovdje bez ponovne prijave.
 let webChecking = false;
@@ -2715,11 +2765,15 @@ async function webCaps() {
       const messages = (typeof input === 'string' ? [{ role: 'user', content: input }] : input).map((m) => ({ role: m.role, content: m.content }));
       if (o.images && o.images.length) { const last = messages[messages.length - 1], imgs = []; for (const b of o.images) imgs.push({ type: 'image', source: { type: 'base64', media_type: b.type || 'image/jpeg', data: await b64(b) } }); last.content = [...imgs, { type: 'text', text: last.content }]; }
       const tools = (o.tools || []).map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema || { type: 'object', properties: {} } }));
+      if (tools.length) tools[tools.length - 1].cache_control = { type: 'ephemeral' }; // alati i stalni dio uputa se ponavljaju: predmemorija AI servisa
+      const system = o.system ? [{ type: 'text', text: o.system.stat, cache_control: { type: 'ephemeral' } }, { type: 'text', text: o.system.dyn }] : null;
+      let model = o.modelTier === 'fast' && me.aiModelFast ? me.aiModelFast : me.aiModel;
       let text = '', cont = 0, glue = false, last = '';
       for (let step = 0; step < 14; step++) {
         // „model” mora biti prvi ključ: poslužitelj provjerava samo početak tijela
-        const r = await fetch('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json', 'x-app-v': APP_V }, signal: o.signal, body: JSON.stringify({ model: me.aiModel, max_tokens: 16000, messages, ...(tools.length ? { tools } : {}) }) });
+        const r = await fetch('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json', 'x-app-v': APP_V }, signal: o.signal, body: JSON.stringify({ model, max_tokens: 16000, ...(system ? { system } : {}), messages, ...(tools.length ? { tools } : {}) }) });
         if (r.status === 401) { location.href = '/login'; throw new Error('Prijava je istekla.'); }
+        if (!r.ok && model !== me.aiModel && r.status !== 402) { model = me.aiModel; step--; continue; } // brzi model nedostupan: isti upit glavnim modelom
         if (!r.ok) { let e = {}; try { e = await r.json(); } catch {} throw Object.assign(new Error(e.error || 'AI trenutno nije dostupan.'), { code: r.status === 429 ? 'rate_limited' : r.status === 402 || r.status === 503 ? 'not_granted' : 'error', text }); }
         const res = await r.json(), parts = res.content || [], t = parts.filter((c) => c.type === 'text').map((c) => c.text).join('');
         if (t) { text += (text && !glue ? '\n' : '') + t; last = t; if (o.onText) o.onText({ text }); }

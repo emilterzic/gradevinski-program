@@ -104,6 +104,13 @@ t = await (await call('/api/me', { cookie: N })).json(); assert.equal(t.ai, true
 t = await aiCall(N); assert.equal(t.status, 200); assert.deepEqual(await t.json(), { content: [{ type: 'text', text: 'Bok!' }], stop_reason: 'end_turn' });
 assert.equal(seenReq.u, 'https://api.anthropic.com/v1/messages'); assert.equal(seenReq.key, 'tajna-za-test'); assert.equal(seenReq.ver, '2023-06-01'); assert.equal(seenReq.len, aiBody().length);
 assert.equal((await aiCall(N, aiBody('claude-opus-5-5'))).status, 400, 'drugi model nije dopušten');
+// brzi model: dopušten samo kad ga vlasnik zada (AI_MODEL_FAST), cijena po njegovom cjeniku
+assert.equal((await aiCall(N, aiBody('claude-haiku-5-5'))).status, 400, 'brzi model bez varijable nije dopušten'); assert.equal(t.aiModelFast ?? null, null);
+env.AI_MODEL_FAST = 'claude-haiku-5-5'; assert.equal((await (await call('/api/me', { cookie: N })).json()).aiModelFast, 'claude-haiku-5-5');
+assert.equal((await aiCall(N, aiBody('claude-haiku-5-5'))).status, 200, 'brzi model dopušten');
+{ const u0 = (await (await call('/api/admin/users', { cookie: A })).json()).users.find((x) => x.username === 'krov@firma.hr'); assert.ok(Math.abs(u0.aiCost - 3 - 0.15) < 1e-9, 'brzi model po svom cjeniku: ' + u0.aiCost);
+  await env.DB.prepare('UPDATE ai_month SET cost_usd = cost_usd - 0.15, calls = calls - 1 WHERE user_id = ?').bind(u0.id).run(); }
+env.AI_MODEL_FAST = 'claude-opus-5-5'; assert.equal((await aiCall(N, aiBody('claude-opus-5-5'))).status, 400, 'model bez cjenika nije dopušten ni kao brzi'); delete env.AI_MODEL_FAST;
 let au = (await (await call('/api/admin/users', { cookie: A })).json()).users.find((x) => x.username === 'krov@firma.hr');
 assert.equal(au.aiCost, 3); assert.equal(au.aiCalls, 1); assert.equal(au.aiLimit, 15, '1 M ulaznih i 0,1 M izlaznih tokena = 3 $');
 assert.equal((await call('/api/admin/users/' + au.id, { method: 'POST', cookie: A, body: { aiCap: 2 } })).status, 200);
