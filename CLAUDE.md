@@ -194,3 +194,7 @@
   odabrana. Modeli: glavni `AI_MODEL` (razgovor, čitanje nacrta) i brzi `AI_MODEL_FAST` (wrangler.jsonc, Haiku) za kratke tekstne
   poslove (`fastTier()`: rečenica u stavke, podaci za ugovor, prijevod naziva); poslužitelj dopušta samo ta dva i naplaćuje po modelu,
   a preglednik pri grešci brzog modela ponovi upit glavnim. Novi alat ili novo stanje: dopuniti kartu u `aiSystem()` i `aiStanje()`.
+- Vrste tla u ploči (v0.37): popis kategorija tla (`tloHtml`) stoji odmah ispod mjera jame X/Y/Z: klik bira kategoriju (`setBuild({tlo})`),
+  cijena po m³ se upisuje po kategoriji za projekt (`P.iskop.cij {id: €/m³}`, `MD.normCij`, `MD.tloCijena(id, isk)`; stavka tada nosi
+  `src: 'rucno'`, ↺ vraća okvirnu), „+” dodaje kategoriju kao dio jame (`P.iskop.tla`). Cijena stavke `iskop` upisana u ponudi vraća se
+  u `cij` (`tloSync`). Kamen i stijena VI.–VII. = 3 × zemlja III. (25,5 €/m³). Alat `iskop`: `cijenaTla`.

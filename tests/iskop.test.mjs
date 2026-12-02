@@ -75,4 +75,13 @@ for (const [t, e] of T) { const v = parseDubina(t); if (e === null) assert.equal
   assert.equal(MD.normObris(Array.from({ length: 40 }, (_, i) => [10 * Math.cos(i / 40 * 6.283), 10 * Math.sin(i / 40 * 6.283)])).length, MD.OBRIS_MAX, 'najviše uglova');
   ok(MD.pitGeom(kuca, { d: 2, obris: null }).V, MD.pitGeom(kuca, { d: 2 }).V, 'bez obrisa po tlocrtu');
   assert.ok(MD.inPoly(sq, [0, 0]) && MD.inPoly(sq, [-2, 5]) && !MD.inPoly(sq, [13, 0]), 'točka u poligonu'); }
+// cijena kategorije tla za projekt (cij): zamjenjuje okvirnu, ide u stavku s izvorom 'rucno'; kamen je oko 3 puta skuplji od zemlje
+{ const kuca = MD.autoModel('kuca', { W: 10, D: 8, floors: 1 }), it = (isk, tlo) => MD.buildItems(kuca, { ...MD.DEFAULT_BUILD, tlo }, isk).find((i) => i.key === 'iskop');
+  assert.ok(Math.abs(MD.optOf('tlo', 'k67').p / MD.optOf('tlo', 'k3').p - 3) < 0.01, 'kamen 3 × zemlja');
+  let x = it({ d: 2, cij: { k67: 30 } }, 'k67'); assert.equal(x.price, 30); assert.equal(x.src, 'rucno');
+  x = it({ d: 2, cij: { k67: 30 } }, 'k3'); assert.equal(x.price, MD.optOf('tlo', 'k3').p, 'cijena druge kategorije ne utječe'); assert.equal(x.src, undefined);
+  assert.equal(MD.tloCijena('k3', { cij: { k3: 9.75 } }), 9.75); assert.equal(MD.tloCijena('k3', null), MD.optOf('tlo', 'k3').p);
+  assert.deepEqual(MD.normCij({ k3: '9,5', nepostojeca: 5, k45: -1, k67: '12.5' }), { k67: 12.5 }, 'samo poznate kategorije i ispravni brojevi');
+  assert.equal(MD.normIskop({ d: 2, cij: {} }).cij, undefined);
+  x = MD.buildItems(kuca, { ...MD.DEFAULT_BUILD, tlo: 'k67' }, { d: 2, cij: { k67: 30 }, tla: [{ n: 'Zemlja', p: 8.5, v: 50 }] }).find((i) => i.key === 'iskop'); assert.equal(x.price, 30, 'ostatak jame po vlastitoj cijeni kategorije'); }
 console.log(`iskop: sve provjere prolaze (jama, prateći radovi, ${T.length} primjera dubine)`);
