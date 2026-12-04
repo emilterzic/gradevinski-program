@@ -560,21 +560,27 @@ function volQ(m) {
 }
 export function quantities(m) {
   const V = volsOf(m), qs = V.map(volQ), q0 = qs[0], top = qs[qs.length - 1], tv = V[V.length - 1], sum = (k) => qs.reduce((s, q) => s + q[k], 0);
-  const hMax = Math.max(...V.flatMap(storeyHeights)), slabVol = qs.reduce((s, q) => s + q.A * 0.2 * q.floors, 0), perFloors = qs.reduce((s, q) => s + q.per * q.floors, 0);
+  const hMax = Math.max(...V.flatMap(storeyHeights)), slabA = qs.reduce((s, q) => s + q.A * q.floors, 0), slabVol = slabA * 0.2, perFloors = qs.reduce((s, q) => s + q.per * q.floors, 0);
   const BK = V.flatMap((v) => v.balconies || []), balcA = BK.reduce((s, b) => s + b.w * b.d * b.ys.length, 0), railOf = (k) => BK.filter((b) => (k === 'staklo') === (b.rail === 'staklo')).reduce((s, b) => s + (b.w + 2 * b.d) * b.ys.length, 0), balc = { balcA, balcN: BK.reduce((s, b) => s + b.ys.length, 0), railGlass: railOf('staklo'), railOther: railOf('x') };
-  if (V.length === 1) return { ...q0, slabVol, perFloors, terrA: 0, hMax, parts: 1, ...balc };
+  if (V.length === 1) return { ...q0, slabVol, slabA, perFloors, terrA: 0, hMax, parts: 1, ...balc };
   let terrA = 0; for (let i = 0; i < V.length - 1; i++) terrA += Math.max(0, qs[i].A - qs[i + 1].A);
   return { ...q0, floors: sum('floors'), gross: sum('gross'), openA: sum('openA'), net: sum('net'), winA: sum('winA'), winN: sum('winN'), slideA: sum('slideA'), slideN: sum('slideN'), doorA: sum('doorA'), doorN: sum('doorN'), reveal: sum('reveal'),
     kind: top.kind, roofA: top.roofA, roofPlan: top.roofPlan, eaveL: top.eaveL, pipes: top.pipes, pipeL: top.pipes * (tv.y0 + tv.eave + 0.2), pitch: top.pitch, eave: tv.y0 + tv.eave,
-    slabVol, perFloors, terrA, hMax, parts: V.length, ...balc };
+    slabVol, slabA, perFloors, terrA, hMax, parts: V.length, ...balc };
 }
 // vertikalni i horizontalni serklaži omeđenog ziđa (pravila: uglovi, uz otvore > 1,5 m², razmak ≤ 5 m; u razini svake ploče)
-export function serklazi(m, side = 0.25) {
+// K (mjere konstrukcije, v0.38): vertikalni s × t, horizontalni t × 0,25 m; serklaži unutarnjih zidova (duljina K.unut po etaži)
+export function serklazi(m, side = 0.25, K) {
   const r = { nCorner: 0, nMid: 0, big: 0, lenV: 0, lenH: 0, colLen: 0 };
   volsOf(m).forEach((v) => {
     const E = edges(v), nC = v.fp.length, nM = E.reduce((s, e) => s + Math.max(0, Math.ceil(e.L / 5) - 1), 0), big = v.openings.filter((o) => o.w * o.h > 1.5).length;
     r.nCorner += nC; r.nMid += nM; r.big += big; r.colLen += (nC + nM) * v.eave; r.lenV += (nC + nM) * v.eave + big * 2 * v.storeyH; r.lenH += E.reduce((s, e) => s + e.L, 0) * v.floors;
   });
+  if (K) {
+    const fl = floorsAll(m), un = K.unut || 0, nIn = un > 0 ? Math.ceil(un / 5) : 0;
+    const hz = Math.max(...volsOf(m).map((v) => (v.y0 || 0) + v.eave)); r.lenH += un * fl; r.nMid += nIn; r.lenV += nIn * hz; r.colLen += nIn * hz;
+    return { ...r, nV: r.nCorner + r.nMid + r.big * 2, vol: r.lenV * K.s * K.t + r.lenH * K.t * 0.25 };
+  }
   return { ...r, nV: r.nCorner + r.nMid + r.big * 2, vol: (r.lenV + r.lenH) * side * side };
 }
 function foundationQ(m, kind, Q) {
@@ -588,6 +594,34 @@ function foundationQ(m, kind, Q) {
     return { za: 'temelje samce i vezne grede', iskop: pits + tr, iskopB: `${nS} temelja samaca 1,5 × 1,5 × 1,0 m + rovovi veznih greda ${f2(Lt)} m × 0,40 × 0,50 m.`, nS, Lt };
   }
   return { za: 'trakaste temelje', iskop: Lt * 0.6 * 0.9, iskopB: `Opseg ${f2(Q.per)} m + unutarnji temelji ≈ ${f2(Lt - Q.per)} m = ${f2(Lt)} m; širina 0,60 m × dubina 0,90 m (ispod granice smrzavanja).`, Lt };
+}
+
+/* ---------- konstrukcija objekata (v0.38): mjere nosive konstrukcije ---------- */
+// P.konstr = { zid, unut, ploca, serk, temB, temH, plD (m), kg (kg čelika po m² etaže), akz 'cink'|'boja', arm {element: kg/m³} };
+// polje koje nije zadano = uobičajena vrijednost iz pravila struke (konDims). Sve su okvirne: konačne mjere daje statički proračun.
+export const ARM_DEF = { temelj: 60, podna: 50, zid: 80, serklaz: 120, ploca: 100, skelet: 160 }; // kg armature B500B po m³ betona
+export const KON_LIM = { zid: [0.1, 0.8], unut: [0, 5000], ploca: [0.1, 0.4], serk: [0.15, 0.6], temB: [0.3, 3], temH: [0.3, 1.5], plD: [0.2, 1.5], kg: [10, 250], arm: [0, 300] };
+export const KON_F = ['zid', 'unut', 'ploca', 'serk', 'temB', 'temH', 'plD', 'kg'];
+export function normKon(k) {
+  if (!k || typeof k !== 'object') return null;
+  const c = (v, [a, b]) => { if (v === null || v === undefined || v === '') return null; const n = +v; return isFinite(n) ? Math.round(Math.min(b, Math.max(a, n)) * 1000) / 1000 : null; };
+  const o = {}; KON_F.forEach((f) => { const v = c(k[f], KON_LIM[f]); if (v != null) o[f] = v; });
+  if (k.akz === 'boja' || k.akz === 'cink') o.akz = k.akz;
+  const arm = {}; Object.keys(ARM_DEF).forEach((f) => { const v = c(k.arm && k.arm[f], KON_LIM.arm); if (v != null) arm[f] = v; });
+  if (Object.keys(arm).length) o.arm = arm;
+  return o;
+}
+// razriješene mjere: zadane ili uobičajene. Raspon ploče L: kraća stranica tlocrta podijeljena tako da nosivi zidovi budu najviše svakih 6 m;
+// prijedlog debljine ploče L/30 (najmanje 16 cm). Temelj: zid + 2 × 10 cm, širi za više etaža. Čelik: 35 kg/m² prizemnica, 55 do 3 etaže, 70 više.
+export function konDims(m, b, k) {
+  b = normBuild(b); k = normKon(k) || {};
+  const ks = optOf('konstrukcija', b.konstrukcija), mm = applyBuild({ ...m }, b), Q = quantities(mm), nFl = floorsAll(mm), steel = b.konstrukcija === 'celik';
+  const short = Math.min(Q.bw, Q.bd), nb = Math.max(1, Math.ceil(short / 6 - 1e-9)), L = short / nb;
+  const dS = steel ? 0.12 : Math.min(0.3, Math.max(0.16, Math.ceil(L / 30 * 100 - 1e-9) / 100));
+  const t = k.zid ?? ks.t, unutEst = ks.zid || b.konstrukcija === 'ab' ? Math.round(Q.per * 0.4 * 10) / 10 : 0;
+  const temBS = Math.ceil((Math.max(0.5, t + 0.2) + 0.1 * Math.max(0, nFl - 2)) * 20 - 1e-9) / 20, kgS = nFl <= 1 ? 35 : nFl <= 3 ? 55 : 70;
+  return { t, tDef: ks.t, L, nb, d: steel ? 0.12 : k.ploca ?? dS, dS, s: k.serk ?? Math.min(t, 0.25), unut: steel || b.konstrukcija === 'skelet' ? 0 : k.unut ?? unutEst, unutEst, unutSet: k.unut != null,
+    temB: k.temB ?? temBS, temBS, temH: k.temH ?? 0.6, plD: k.plD ?? 0.3, kg: k.kg ?? kgS, kgS, akz: k.akz || 'cink', arm: { ...ARM_DEF, ...(k.arm || {}) }, nFl, steel, set: k };
 }
 
 /* ---------- katalog opcija izvedbe (okvirne cijene, EUR bez PDV-a) ---------- */
@@ -611,6 +645,9 @@ export const OPT = {
     { id: 'puna', n: 'Puna opeka 25 cm + AB serklaži', note: 'Klasično zidanje, veća masa', p: 42.5, u: 'm²', t: 0.25, zid: true },
     { id: 'ab', n: 'Armirani beton, zidovi 20 cm', note: 'Monolitni AB zidovi u oplati', p: 210, u: 'm³', t: 0.20 },
     { id: 'skelet', n: 'AB skelet + ispuna šupljom opekom', note: 'Nose stupovi i grede; opeka je samo ispuna', p: 260, u: 'm³', t: 0.25 },
+    { id: 'betonblok', n: 'Betonski blok 25 cm + AB serklaži', note: 'Omeđeno ziđe od betonskih blokova', p: 34, u: 'm²', t: 0.25, zid: true },
+    { id: 'kamen', n: 'Kamen 45 cm + AB serklaži', note: 'Klesani kamen u produžnom mortu; primorske i kamene kuće', p: 95, u: 'm²', t: 0.45, zid: true },
+    { id: 'celik', n: 'Čelična konstrukcija, vijčani spojevi', note: 'Stupovi, grede i spregovi; ispuna ili obloga zidova', p: 3.55, u: 'kg', t: 0.25 },
   ] },
   krovOblik: { n: 'Krov: oblik', opts: [
     { id: 'gable', n: 'Dvostrešni', note: 'Dvije vode, zabati; po nacrtu', nacrt: true },
@@ -654,11 +691,13 @@ export const BUILD_KEYS = ['tlo', 'temelji', 'konstrukcija', 'krovOblik', 'pokro
 export const DEFAULT_BUILD = { tlo: 'k3', temelji: 'trakasti', konstrukcija: 'opeka25', krovOblik: 'gable', pokrov: 'crijep', fasada: 'eticsEps', stolarija: 'pvc', staklo: '3', klizna: 'hs', seizmika: null };
 export const optOf = (k, id) => OPT[k].opts.find((o) => o.id === id) || OPT[k].opts[0];
 // koje stavke troškovnika (slotovi) ovise o kojoj odluci
-export const SLOTS_OF = { tlo: ['iskop'], temelji: ['iskop', 'temelji'], konstrukcija: ['zid'], krovOblik: ['krovK', 'pokrov', 'oluk', 'zid', 'fasada'], pokrov: ['pokrov'], fasada: ['fasada'], stolarija: ['stolarija'], staklo: ['stolarija'], klizna: ['stolarija'] };
-export const ALL_SLOTS = ['iskop', 'temelji', 'zid', 'ploce', 'krovK', 'pokrov', 'oluk', 'fasada', 'stolarija'];
-export const COST_OF = { tlo: ['iskop'], temelji: ['iskop', 'temelji'], konstrukcija: ['zid'], krovOblik: ['krovK', 'pokrov', 'oluk'], pokrov: ['pokrov'], fasada: ['fasada'], stolarija: ['stolarija'], staklo: ['stolarija'], klizna: ['stolarija'] };
+export const SLOTS_OF = { tlo: ['iskop'], temelji: ['iskop', 'temelji'], konstrukcija: ['zid', 'ploce', 'celik'], krovOblik: ['krovK', 'pokrov', 'oluk', 'zid', 'fasada'], pokrov: ['pokrov'], fasada: ['fasada'], stolarija: ['stolarija'], staklo: ['stolarija'], klizna: ['stolarija'] };
+export const ALL_SLOTS = ['iskop', 'temelji', 'zid', 'ploce', 'celik', 'krovK', 'pokrov', 'oluk', 'fasada', 'stolarija'];
+export const COST_OF = { tlo: ['iskop'], temelji: ['iskop', 'temelji'], konstrukcija: ['zid', 'ploce', 'celik'], krovOblik: ['krovK', 'pokrov', 'oluk'], pokrov: ['pokrov'], fasada: ['fasada'], stolarija: ['stolarija'], staklo: ['stolarija'], klizna: ['stolarija'] };
 // okvirne cijene stavki koje ne ovise o odabiru
-export const PRICE = { odvoz: 10, podna: 110, podlozni: 20, serklazi: 230, krovK: 32, osb: 22, oluk: 22, cijev: 20, padBeton: 18, krovIzol: 38, opsav: 28, slivnik: 120, ispuna: 28, humus: 4.5, sljunak: 27, hidro: 16, stropna: 120, armatura: 1.7, terasa: 85, balkon: 190, ogradaStaklo: 330, ogradaMetal: 170 };
+export const PRICE = { odvoz: 10, podna: 110, podlozni: 20, serklazi: 230, krovK: 32, osb: 22, oluk: 22, cijev: 20, padBeton: 18, krovIzol: 38, opsav: 28, slivnik: 120, ispuna: 28, humus: 4.5, sljunak: 27, hidro: 16, stropna: 120, armatura: 1.7, terasa: 85, balkon: 190, ogradaStaklo: 330, ogradaMetal: 170,
+  // konstrukcija objekata (v0.38): čelik po kg (dobava i radionička izrada, zaštita, montaža), spregnuta ploča, nadtemeljni zid
+  celik: 2.2, cinc: 0.65, boja: 0.4, montaza: 0.7, sidra: 65, sprezna: 68, nadtemelj: 190 };
 
 // uskladi odabir (npr. ravni krov ne može imati crijep) i oblik krova u modelu
 export function normBuild(b) {
@@ -681,10 +720,10 @@ export function applyBuild(m, b) {
 
 // Stavke troškovnika koje proizlaze iz odabrane izvedbe. Svaka ima slot + key (da se pri promjeni opcije zamijeni ista stavka).
 // isk: zadana građevinska jama (P.iskop) ili ništa; tada iskop slijedi iz vrste temelja.
-export function buildItems(m, b, isk) {
+export function buildItems(m, b, isk, kon) {
   b = normBuild(b);
   const mm = applyBuild({ ...m }, b), Q = quantities(mm), S = serklazi(mm), out = [];
-  const add = (slot, key, group, phase, desc, unit, qty, price, basis, opt, src) => out.push({ slot, key, group, phase, desc: uText(tx(desc)), unit: tx(unit), qty: r2(qty), price, basis: tx(basis), opt, ...(src ? { src } : {}) }); // src 'rucno': cijenu je upisao korisnik (ploča iskopa) // mjere u opisu idu u odabranim jedinicama; obrazloženje ostaje metričko (prikaz ga pretvara)
+  const add = (slot, key, group, phase, desc, unit, qty, price, basis, opt, src, extra) => out.push({ slot, key, group, phase, desc: uText(tx(desc)), unit: tx(unit), qty: r2(qty), price, basis: tx(basis), opt, ...(src ? { src } : {}), ...(extra || {}) }); // src 'rucno': cijenu je upisao korisnik (ploča iskopa) // mjere u opisu idu u odabranim jedinicama; obrazloženje ostaje metričko (prikaz ga pretvara)
   // iskop
   const tlo = optOf('tlo', b.tlo), F = foundationQ(mm, b.temelji, Q), oi = b.tlo;
   const pit = pitGeom(mm, isk);
@@ -709,33 +748,64 @@ export function buildItems(m, b, isk) {
     add('iskop', 'odvoz', 'g02', 'iskop', 'Odvoz viška materijala na deponiju', 'm³', F.iskop * tlo.rast, PRICE.odvoz, `Iskop ${f2(F.iskop)} m³ × ${f2(tlo.rast)} (rastresitost).`, oi);
   }
   // temelji
+  // K: mjere konstrukcije (P.konstr, v0.38). det = korisnik radi u „Konstrukciji objekata” (ili je zadao mjere): tada stavke nose
+  // zadane debljine, armaturu po elementu (arm, kg/m³), unutarnje nosive zidove i nadtemeljne zidove. Bez toga ostaje stari izračun.
+  const det = !!kon, K = konDims(m, b, kon || {}), A = (x) => (det ? { arm: x } : {}), cmK = (v) => Math.round(v * 100);
   const tm = optOf('temelji', b.temelji);
   if (b.temelji === 'ploca') {
+    const pd = det ? K.plD : 0.3;
     add('temelji', 'podlozni', 'g03', 'temelji', 'Podložni beton C12/15 d=8 cm ispod temeljne ploče', 'm²', F.Ap, PRICE.podlozni, `Površina temeljne ploče: tlocrt ${f2(Q.A)} m² + istak 30 cm uz opseg.`, b.temelji);
-    add('temelji', 'temelj', 'g03', 'temelji', 'Betoniranje AB temeljne ploče d=30 cm betonom C25/30, s oplatom ruba', 'm³', F.Ap * 0.3, tm.p, `${f2(F.Ap)} m² × 0,30 m. Ploča je ujedno i podna ploča prizemlja.`, b.temelji);
+    add('temelji', 'temelj', 'g03', 'temelji', `Betoniranje AB temeljne ploče d=${cmK(pd)} cm betonom C25/30, s oplatom ruba`, 'm³', F.Ap * pd, tm.p, `${f2(F.Ap)} m² × ${f2(pd)} m. Ploča je ujedno i podna ploča prizemlja.`, b.temelji, undefined, A(K.arm.temelj));
   } else if (b.temelji === 'samci') {
-    add('temelji', 'temelj', 'g03', 'temelji', 'Betoniranje temelja samaca 1,2 × 1,2 × 0,5 m betonom C25/30', 'm³', F.nS * 0.72, tm.p, `${F.nS} temelja (uglovi, razmak ≤ 5 m, unutarnji stup) × 0,72 m³.`, b.temelji);
-    add('temelji', 'vezne', 'g03', 'temelji', 'Betoniranje AB veznih (temeljnih) greda 30/40 cm betonom C25/30', 'm³', F.Lt * 0.12, tm.p, `Duljina ${f2(F.Lt)} m × 0,30 × 0,40 m.`, b.temelji);
-    add('temelji', 'podna', 'g03', 'temelji', 'Betoniranje AB podne ploče d=15 cm betonom C25/30', 'm³', Q.A * 0.15, PRICE.podna, `Tlocrt ${f2(Q.A)} m² × 0,15 m.`, b.temelji);
+    add('temelji', 'temelj', 'g03', 'temelji', 'Betoniranje temelja samaca 1,2 × 1,2 × 0,5 m betonom C25/30', 'm³', F.nS * 0.72, tm.p, `${F.nS} temelja (uglovi, razmak ≤ 5 m, unutarnji stup) × 0,72 m³.`, b.temelji, undefined, A(K.arm.temelj));
+    add('temelji', 'vezne', 'g03', 'temelji', 'Betoniranje AB veznih (temeljnih) greda 30/40 cm betonom C25/30', 'm³', F.Lt * 0.12, tm.p, `Duljina ${f2(F.Lt)} m × 0,30 × 0,40 m.`, b.temelji, undefined, A(K.arm.serklaz));
+    add('temelji', 'podna', 'g03', 'temelji', 'Betoniranje AB podne ploče d=15 cm betonom C25/30', 'm³', Q.A * 0.15, PRICE.podna, `Tlocrt ${f2(Q.A)} m² × 0,15 m.`, b.temelji, undefined, A(K.arm.podna));
+  } else if (det) {
+    add('temelji', 'podlozni', 'g03', 'temelji', 'Podložni beton C12/15 d=8 cm ispod trakastih temelja', 'm²', F.Lt * (K.temB + 0.1), PRICE.podlozni, `Duljina temelja ${f2(F.Lt)} m × (širina ${f2(K.temB)} m + 0,10 m).`, b.temelji);
+    add('temelji', 'temelj', 'g03', 'temelji', `Betoniranje trakastih temelja ${cmK(K.temB)}/${cmK(K.temH)} cm betonom C25/30`, 'm³', F.Lt * K.temB * K.temH, tm.p, `Duljina temelja ${f2(F.Lt)} m (opseg ${f2(Q.per)} m + unutarnji temelji) × ${f2(K.temB)} × ${f2(K.temH)} m. Širinu određuje nosivost tla (geomehanički elaborat).`, b.temelji, undefined, A(K.arm.temelj));
+    if (b.konstrukcija !== 'celik') add('temelji', 'nadtemelj', 'g03', 'temelji', `Betoniranje AB nadtemeljnih zidova d=${cmK(K.t)} cm, visine 50 cm, betonom C25/30 u dvostranoj oplati`, 'm³', F.Lt * K.t * 0.5, PRICE.nadtemelj, `Duljina ${f2(F.Lt)} m × ${f2(K.t)} m × 0,50 m.`, b.temelji, undefined, A(K.arm.zid));
+    add('temelji', 'podna', 'g03', 'temelji', 'Betoniranje AB podne ploče d=15 cm betonom C25/30', 'm³', Q.A * 0.15, PRICE.podna, `Tlocrt ${f2(Q.A)} m² × 0,15 m.`, b.temelji, undefined, A(K.arm.podna));
   } else {
     add('temelji', 'temelj', 'g03', 'temelji', 'Betoniranje trakastih temelja betonom C25/30', 'm³', F.Lt * 0.5 * 0.4, tm.p, `Duljina temelja ${f2(F.Lt)} m × 0,50 × 0,40 m (provjeriti s konstrukcijom).`, b.temelji);
     add('temelji', 'podna', 'g03', 'temelji', 'Betoniranje AB podne ploče d=15 cm betonom C25/30', 'm³', Q.A * 0.15, PRICE.podna, `Tlocrt ${f2(Q.A)} m² × 0,15 m.`, b.temelji);
   }
   // zidovi / konstrukcija
-  const ks = optOf('konstrukcija', b.konstrukcija), ok = b.konstrukcija, cm = Math.round(ks.t * 100);
+  const ks = optOf('konstrukcija', b.konstrukcija), ok = b.konstrukcija, newOpt = ['betonblok', 'kamen', 'celik'].includes(ok), use = det || newOpt;
+  const tw = use ? K.t : ks.t, cm = Math.round(tw * 100), pz = ks.zid && use ? r2(ks.p * tw / ks.t) : ks.p; // cijena zida po m² raste s debljinom
   const zb = `Zidovi do krova ${f2(Q.gross)} m² − otvori ${f2(Q.openA)} m² (iz 3D modela: opseg ${f2(Q.per)} m, etaža: ${Q.floors}).`;
+  // unutarnji nosivi zidovi: duljina po etaži (korisnik ili procjena 40 % opsega) × svijetla visina etaža, − 10 % za vrata
+  const clearH = volsOf(mm).reduce((s2, v) => s2 + storeyHeights(v).reduce((a, h) => a + Math.max(0, h - K.d), 0), 0), Aun = use ? K.unut * clearH * 0.9 : 0;
+  const ub = () => TX`${K.unutSet ? TX`Duljina ${f2(K.unut)} m po etaži (upisao korisnik)` : TX`Procjena ${f2(K.unut)} m po etaži (40 % opsega; upiši stvarnu duljinu s nacrta)`} × svijetle visine etaža ${f2(clearH)} m − 10 % za vrata.`;
+  const zidD = { puna: `Zidanje vanjskih nosivih zidova punom opekom d=${cm} cm u produžnom mortu M10`, betonblok: `Zidanje vanjskih nosivih zidova betonskim blokovima d=${cm} cm u produžnom mortu M10`, kamen: `Zidanje vanjskih nosivih zidova klesanim kamenom d=${cm} cm u produžnom mortu M10, s vezačima kroz zid` }[ok] || `Zidanje vanjskih nosivih zidova opekarskim blokom d=${cm} cm (skupina 2) u mortu M10`;
   if (ks.zid) {
-    const Sx = serklazi(mm, ks.t);
-    add('zid', 'zid', 'g04', 'konstrukcija', b.konstrukcija === 'puna' ? `Zidanje vanjskih nosivih zidova punom opekom d=${cm} cm u produžnom mortu M10` : `Zidanje vanjskih nosivih zidova opekarskim blokom d=${cm} cm (skupina 2) u mortu M10`, 'm²', Q.net, ks.p, zb, ok);
-    add('zid', 'serklazi', 'g03', 'konstrukcija', `Betoniranje AB serklaža ${cm}/${cm} cm (vertikalni i horizontalni) i nadvoja, C25/30, s oplatom`, 'm³', Sx.vol, PRICE.serklazi, `Horizontalni u razini svake ploče: ${f2(Sx.lenH)} m. Vertikalni: ${Sx.nCorner} uglova + ${Sx.nMid} na razmaku ≤ 5 m + uz ${Sx.big} otvora većih od 1,5 m² = ${f2(Sx.lenV)} m. Presjek ${cm}×${cm} cm.`, ok);
-  } else if (b.konstrukcija === 'ab') {
-    add('zid', 'zid', 'g03', 'konstrukcija', 'Betoniranje AB zidova d=20 cm betonom C25/30 u dvostranoj oplati', 'm³', Q.net * 0.2, ks.p, `${zb} × 0,20 m.`, ok);
+    const sd = use ? K : null, Sx = serklazi(mm, ks.t, sd);
+    add('zid', 'zid', 'g04', 'konstrukcija', zidD, 'm²', Q.net, pz, zb, ok);
+    if (Aun > 0.05) add('zid', 'zidUnut', 'g04', 'konstrukcija', zidD.replace('vanjskih', 'unutarnjih'), 'm²', Aun, pz, ub(), ok);
+    const sDim = sd ? `${cmK(sd.s)}/${cm}` : `${cm}/${cm}`;
+    add('zid', 'serklazi', 'g03', 'konstrukcija', `Betoniranje AB serklaža ${sDim} cm (vertikalni i horizontalni) i nadvoja, C25/30, s oplatom`, 'm³', Sx.vol, PRICE.serklazi, `Horizontalni u razini svake ploče: ${f2(Sx.lenH)} m. Vertikalni: ${Sx.nCorner} uglova + ${Sx.nMid} na razmaku ≤ 5 m + uz ${Sx.big} otvora većih od 1,5 m² = ${f2(Sx.lenV)} m. Presjek ${sd ? cmK(sd.s) : cm}×${cm} cm.` + (sd && Aun > 0.05 ? ' Uključeni serklaži unutarnjih zidova.' : ''), ok, undefined, A(K.arm.serklaz));
+  } else if (ok === 'ab') {
+    add('zid', 'zid', 'g03', 'konstrukcija', `Betoniranje AB zidova d=${cm} cm betonom C25/30 u dvostranoj oplati`, 'm³', Q.net * tw, ks.p, use ? `${zb} × ${f2(tw)} m.` : `${zb} × 0,20 m.`, ok, undefined, A(K.arm.zid));
+    if (Aun > 0.05) add('zid', 'zidUnut', 'g03', 'konstrukcija', `Betoniranje unutarnjih AB zidova d=${cm} cm betonom C25/30 u dvostranoj oplati`, 'm³', Aun * tw, ks.p, `${ub()} × ${f2(tw)} m.`, ok, undefined, A(K.arm.zid));
+  } else if (ok === 'celik') {
+    add('zid', 'zid', 'g04', 'konstrukcija', 'Zidanje ispune čeličnog okvira blok opekom d=25 cm (nenosivo), sa sidrenjem u stupove', 'm²', Q.net, PRICE.ispuna, `${zb} Ispunu ili oblogu (npr. sendvič panele) odrediti projektom.`, ok);
   } else {
     const nC = S.nCorner + S.nMid, vol = S.colLen * 0.09 + Q.perFloors * 0.12;
-    add('zid', 'skelet', 'g03', 'konstrukcija', 'Betoniranje AB skeleta: stupovi 30/30 i grede 30/40 cm, C30/37, s oplatom', 'm³', vol, ks.p, `${nC} stupova, ukupno ${f2(S.colLen)} m × 0,09 m² + grede ${f2(Q.perFloors)} m × 0,12 m².`, ok);
+    add('zid', 'skelet', 'g03', 'konstrukcija', 'Betoniranje AB skeleta: stupovi 30/30 i grede 30/40 cm, C30/37, s oplatom', 'm³', vol, ks.p, `${nC} stupova, ukupno ${f2(S.colLen)} m × 0,09 m² + grede ${f2(Q.perFloors)} m × 0,12 m².`, ok, undefined, A(K.arm.skelet));
     add('zid', 'zid', 'g04', 'konstrukcija', 'Zidanje ispune AB skeleta šupljom opekom d=25 cm (nenosivo), sa sidrenjem u stupove', 'm²', Q.net, PRICE.ispuna, zb, ok);
   }
-  add('ploce', 'stropna', 'g03', 'konstrukcija', 'Betoniranje AB stropnih ploča d=20 cm betonom C25/30, s oplatom i podupiranjem', 'm³', Q.slabVol, PRICE.stropna, Q.parts > 1 ? `Ploča nad svakom od ${Q.floors} etaža, po tlocrtu svakog dijela zgrade (${Q.parts} dijela) × 0,20 m.` : `${Q.floors} ${Q.floors === 1 ? 'ploča' : 'ploče/ploča'} (nad svakom etažom) × tlocrt ${f2(Q.A)} m² × 0,20 m.`, 'ab20');
+  // stropne ploče: AB ploča zadane debljine ili, uz čelik, spregnuta ploča na trapeznom limu
+  if (ok === 'celik') add('ploce', 'stropna', 'g15', 'konstrukcija', 'Spregnuta stropna ploča na nosivom trapeznom limu: lim, moždanici, armaturna mreža i beton C25/30, ukupno d=12 cm', 'm²', Q.slabA, PRICE.sprezna, Q.parts > 1 ? `Ploča nad svakom od ${Q.floors} etaža, po tlocrtu svakog dijela zgrade: ${f2(Q.slabA)} m².` : `${Q.floors} × tlocrt ${f2(Q.A)} m² = ${f2(Q.slabA)} m².`, 'sprezna');
+  else if (use) add('ploce', 'stropna', 'g03', 'konstrukcija', `Betoniranje AB stropnih ploča d=${cmK(K.d)} cm betonom C25/30, s oplatom i podupiranjem`, 'm³', Q.slabA * K.d, PRICE.stropna, TX`Ploče ukupno ${f2(Q.slabA)} m² × ${f2(K.d)} m. Raspon ploče do ${f2(K.L)} m (nosivi zidovi najviše svakih 6 m).`, 'ab' + cmK(K.d), undefined, A(K.arm.ploca));
+  else add('ploce', 'stropna', 'g03', 'konstrukcija', 'Betoniranje AB stropnih ploča d=20 cm betonom C25/30, s oplatom i podupiranjem', 'm³', Q.slabVol, PRICE.stropna, Q.parts > 1 ? `Ploča nad svakom od ${Q.floors} etaža, po tlocrtu svakog dijela zgrade (${Q.parts} dijela) × 0,20 m.` : `${Q.floors} ${Q.floors === 1 ? 'ploča' : 'ploče/ploča'} (nad svakom etažom) × tlocrt ${f2(Q.A)} m² × 0,20 m.`, 'ab20');
+  // čelična konstrukcija: masa = kg po m² bruto površine etaža (vrsta i raspon objekta) + 3 % za ploče i spojna sredstva
+  if (ok === 'celik') {
+    const kgT = Q.slabA * K.kg * 1.03, cink = K.akz !== 'boja', kb2 = TX`${f2(K.kg)} kg/m² × bruto površina etaža ${f2(Q.slabA)} m² × 1,03 (čeone ploče, ukrute, vijci) = ${f2(kgT)} kg.`;
+    add('celik', 'celik', 'g15', 'konstrukcija', 'Čelična konstrukcija S355: stupovi, grede i spregovi od toplovaljanih profila (HEA, IPE), dobava materijala i radionička izrada s pločama za vijčane spojeve', 'kg', kgT, PRICE.celik, kb2, ok);
+    add('celik', 'akz', 'g15', 'konstrukcija', cink ? 'Vruće cinčanje čelične konstrukcije prema HRN EN ISO 1461' : 'Antikorozivna zaštita: pjeskarenje Sa 2½, temeljni i završni premaz (sustav za kategoriju C3)', 'kg', kgT, cink ? PRICE.cinc : PRICE.boja, kb2, cink ? 'cink' : 'boja');
+    add('celik', 'montaza', 'g15', 'konstrukcija', 'Montaža čelične konstrukcije autodizalicom: vijčani spojevi 8.8 i 10.9 s pritezanjem, poravnanje i geodetska kontrola', 'kg', kgT, PRICE.montaza, kb2, ok);
+    const nCol = mm.fp.length + edges(mm).reduce((s2, e) => s2 + Math.max(0, Math.ceil(e.L / 5) - 1), 0);
+    add('celik', 'sidra', 'g15', 'temelji', 'Sidreni vijci (ankeri) stupova s podlivanjem stopa ekspandirajućim mortom', 'kom', nCol, PRICE.sidra, TX`${nCol} stupova po obodu (uglovi i razmak do 5 m); unutarnji stupovi prema projektu.`, ok);
+  }
   // krov
   const flat = Q.kind === 'flat', pk = optOf('pokrov', b.pokrov), okr = flat ? 'ravni' : 'kosi';
   const kb = flat ? `Tlocrt krova unutar atike ${f2(Q.roofA)} m².` : `Tlocrt krova s prepustima ${f2(Q.roofPlan)} m², nagib ${f2(Q.pitch)}° → ploha ${f2(Q.roofA)} m² (${optOf('krovOblik', b.krovOblik).n.toLowerCase()} krov).`;
@@ -773,7 +843,7 @@ export function buildItems(m, b, isk) {
 // zbroj (količina × okvirna cijena) za zadane slotove
 // (beton nosi i svoju armaturu: procjena ARM_KG kg/m³, da usporedba zidane i AB izvedbe bude poštena)
 export const ARM_KG = 100;
-export function slotCost(m, b, slots, isk) { return buildItems(m, b, isk).filter((i) => slots.includes(i.slot)).reduce((s, i) => s + i.qty * (i.price || 0) + (i.group === 'g03' && i.unit === 'm³' ? i.qty * ARM_KG * PRICE.armatura : 0), 0); }
+export function slotCost(m, b, slots, isk, kon) { return buildItems(m, b, isk, kon).filter((i) => slots.includes(i.slot)).reduce((s, i) => s + i.qty * (i.price || 0) + (i.group === 'g03' && i.unit === 'm³' ? i.qty * (i.arm ?? ARM_KG) * PRICE.armatura : 0), 0); }
 
 /* ---------- informativna provjera statike ---------- */
 // Najmanji udio presjeka nosivih zidova po smjeru (% tlocrtne površine etaže) za „jednostavne zidane zgrade”,
@@ -784,14 +854,18 @@ export function wallShare(m, t) {
   E.forEach((e) => { const open = m.openings.filter((o) => o.e === e.i && o.s < (levelsOf(m)[1] ?? m.storeyH) - 0.3).reduce((s, o) => s + o.w, 0), len = Math.max(0, e.L - open); ax += len * t * e.dx * e.dx; az += len * t * e.dz * e.dz; });
   return { x: ax / A * 100, z: az / A * 100, A };
 }
-export function statika(m, b) {
+// kon: mjere konstrukcije (P.konstr); bez njih vrijede debljine iz kataloga opcija
+export function statika(m, b, kon) {
   b = normBuild(b);
-  const ks = optOf('konstrukcija', b.konstrukcija), Q = quantities(applyBuild({ ...m }, b)), S = serklazi(m, ks.t), sz = b.seizmika ? optOf('seizmika', b.seizmika) : null;
+  const ks0 = optOf('konstrukcija', b.konstrukcija), K = konDims(m, b, kon || {}), det = !!kon || ['betonblok', 'kamen', 'celik'].includes(b.konstrukcija);
+  const ks = det ? { ...ks0, t: K.t } : ks0, Q = quantities(applyBuild({ ...m }, b)), S = serklazi(m, ks.t, det && ks.zid ? K : null), sz = b.seizmika ? optOf('seizmika', b.seizmika) : null;
   const C = [], add = (st, n, v, req) => C.push({ st, n, v, req });
-  const hEf = Q.hMax - 0.2, nFl = floorsAll(m);
+  const hEf = Q.hMax - 0.2, nFl = floorsAll(m), kam = b.konstrukcija === 'kamen';
   if (ks.zid) {
-    add(ks.t >= 0.24 ? 'ok' : 'bad', 'Debljina nosivog zida', `${Math.round(ks.t * 100)} cm`, 'najmanje 24 cm za omeđeno ziđe');
-    add(hEf / ks.t <= 15 ? 'ok' : 'bad', 'Vitkost zida (visina / debljina)', f2(hEf / ks.t), 'najviše 15');
+    // prirodni kamen: HRN EN 1998-1, tablica 9.2 (preporuka): najmanje 35 cm i vitkost najviše 9; ostalo omeđeno ziđe 24 cm i 15
+    const tMin = kam ? 0.35 : 0.24, vMax = kam ? 9 : 15;
+    add(ks.t >= tMin ? 'ok' : 'bad', 'Debljina nosivog zida', `${Math.round(ks.t * 100)} cm`, kam ? 'najmanje 35 cm za nosivi zid od prirodnog kamena' : 'najmanje 24 cm za omeđeno ziđe');
+    add(hEf / ks.t <= vMax ? 'ok' : 'bad', 'Vitkost zida (visina / debljina)', f2(hEf / ks.t), kam ? 'najviše 9 (kameno ziđe)' : 'najviše 15');
     const sh = wallShare(m, ks.t), row = PA_MIN[Math.min(5, nFl)] || PA_MIN[5];
     if (!sz) add('info', 'Udio nosivih zidova po smjeru', `uzdužno ${f2(sh.x)} %, poprečno ${f2(sh.z)} % (samo vanjski zidovi)`, 'odaberi potresno područje za usporedbu');
     else if (sz.i >= 4 || row[sz.i] == null) add('bad', 'Potresno područje i broj etaža', `etaža: ${nFl}, a_g·S ${sz.n}`, 'izvan pravila za jednostavne zidane zgrade: obvezan potpuni potresni proračun (ili AB konstrukcija)');
@@ -802,7 +876,16 @@ export function statika(m, b) {
     add('ok', 'Vertikalni serklaži', `${S.nV} kom (${S.nCorner} uglova, ${S.nMid} međuserklaža, ${S.big * 2} uz otvore)`, 'u uglovima, na spojevima zidova, uz otvore veće od 1,5 m², razmak najviše 5 m');
     add(Q.hMax <= 4 ? 'ok' : 'bad', 'Horizontalni serklaži', `u razini svake ploče, najveći razmak ${f2(Q.hMax)} m`, 'visinski razmak najviše 4 m');
     add('info', 'Serklaž: presjek i armatura', `${Math.round(ks.t * 100)}×${Math.round(ks.t * 100)} cm`, 'presjek ≥ 0,02 m² i stranica ≥ 15 cm; uzdužna armatura ≥ 300 mm² ili 1 % (npr. 4Ø10–4Ø12), vilice Ø6 na 15 cm; betonira se nakon zidanja, sa „šmorcem”');
-    add('info', 'Zidni elementi i mort', b.konstrukcija === 'puna' ? 'puna opeka (skupina 1)' : 'blok s vertikalnim šupljinama (skupina 2)', 'samo skupina 1 ili 2; mort najmanje M5 (preporuka M10); ispunjene vertikalne sljubnice');
+    if (kam) add('warn', 'Kameno ziđe', 'klesani kamen u produžnom mortu, s vezačima kroz zid', 'lomljeni kamen bez pravilnih sljubnica i suhozid nisu nosivi zid u potresnom području; kamen omeđiti AB serklažima i povezati s pločama');
+    else add('info', 'Zidni elementi i mort', b.konstrukcija === 'puna' ? 'puna opeka (skupina 1)' : b.konstrukcija === 'betonblok' ? 'betonski blok (skupina 1 ili 2)' : 'blok s vertikalnim šupljinama (skupina 2)', 'samo skupina 1 ili 2; mort najmanje M5 (preporuka M10); ispunjene vertikalne sljubnice');
+    if (det) add(K.unut > 0 ? 'info' : 'warn', 'Unutarnji nosivi zidovi', K.unut > 0 ? TX`${f2(K.unut)} m po etaži${K.unutSet ? '' : TX` (procjena)`}` : 'nisu zadani', 'nosivi zidovi u oba smjera, najviše svakih 6 m; upiši stvarnu duljinu s nacrta');
+  } else if (b.konstrukcija === 'celik') {
+    add('info', 'Nosivi sustav', 'čelični okvir: stupovi HEA, grede IPE, spregovi u oba smjera', 'stabilnost na vjetar i potres preuzimaju spregovi (ili kruti okviri) i kruta stropna ploča');
+    add(K.kg >= 20 && K.kg <= 120 ? 'ok' : 'warn', 'Masa čelika', `${f2(K.kg)} kg/m² bruto površine etaža`, 'uobičajeno 30–40 kg/m² za halu, 50–90 kg/m² za katnu zgradu; točnu masu daje proračun');
+    add('info', 'Vijčani spojevi', 'vijci 8.8 i 10.9, čeone ploče', 'proračun spojeva prema HRN EN 1993-1-8; izvedba prema HRN EN 1090-2 (najčešće EXC2), radionica s certifikatom tvorničke kontrole');
+    add('info', 'Antikorozivna zaštita', K.akz === 'boja' ? 'premaz (sustav C3)' : 'vruće cinčanje', 'prema HRN EN ISO 12944 i kategoriji okoliša; uz more (C4–C5) vruće cinčanje ili dupleks sustav');
+    add('info', 'Zaštita od požara', 'nezaštićeni čelik gubi nosivost pri oko 500 °C', 'protupožarni premaz ili obloga prema elaboratu zaštite od požara (npr. R30–R60)');
+    if (b.temelji === 'trakasti') add('warn', 'Temelji', 'trakasti temelji', 'čelični stupovi se uobičajeno temelje na temeljima samcima s veznim gredama i sidrenim vijcima');
   } else if (b.konstrukcija === 'ab') {
     add(ks.t >= Math.max(0.15, hEf / 20) ? 'ok' : 'bad', 'Debljina AB zida', `${Math.round(ks.t * 100)} cm`, `najmanje 15 cm i 1/20 svijetle visine etaže (${f2(hEf / 20 * 100)} cm)`);
     add('info', 'Armatura', 'obostrane mreže + rubna armatura', 'prema HRN EN 1992-1-1 i HRN EN 1998-1; količina u troškovniku je procjena dok nema proračuna');
@@ -816,7 +899,13 @@ export function statika(m, b) {
   if (ks.zid && nFl > 5) add('bad', 'Broj etaža', `etaža: ${nFl}`, 'omeđeno ziđe se u pravilu ne koristi iznad 4–5 etaža: predvidi armirani beton');
   const ratio = Math.min(Q.bw, Q.bd) / Math.max(Q.bw, Q.bd);
   add(ratio >= 0.25 ? 'ok' : 'warn', 'Pravilnost tlocrta', `omjer stranica ${f2(ratio)}`, 'kraća/dulja stranica najmanje 0,25; zidovi u dva okomita smjera, neprekinuti po visini');
-  add('info', 'Stropovi', 'AB ploče', 'ploča mora djelovati kao kruta dijafragma i biti povezana sa serklažima');
+  if (b.konstrukcija === 'celik') add('info', 'Stropovi', 'spregnuta ploča na trapeznom limu, d=12 cm', 'moždanici povezuju ploču s gredama: kruta dijafragma; raspon lima prema tablicama proizvođača (obično 2,5–3,5 m bez podupiranja)');
+  else if (det) {
+    const r = K.L / K.d;
+    add(K.d < 0.12 || r > 35 ? 'bad' : r > 30 ? 'warn' : 'ok', 'Debljina stropne ploče', TX`${Math.round(K.d * 100)} cm, raspon do ${f2(K.L)} m (L/d = ${f2(r)})`, TX`najmanje 12 cm; uobičajeno L/30 i manje (prijedlog ${Math.round(K.dS * 100)} cm); iznad L/30 progib dokazati proračunom`);
+    add('info', 'Stropovi', 'AB ploče', 'ploča mora djelovati kao kruta dijafragma i biti povezana sa serklažima');
+  } else add('info', 'Stropovi', 'AB ploče', 'ploča mora djelovati kao kruta dijafragma i biti povezana sa serklažima');
+  if (det && b.temelji === 'trakasti') add(K.temB >= K.t + 0.2 - 1e-6 ? 'ok' : 'warn', 'Trakasti temelj', TX`${Math.round(K.temB * 100)}/${Math.round(K.temH * 100)} cm`, TX`širina najmanje zid + 2 × 10 cm (${Math.round((K.t + 0.2) * 100)} cm); dno ispod granice smrzavanja (kontinent 0,8–1,0 m); širinu određuje nosivost tla`);
   if (b.krovOblik === 'flat') add('info', 'Ravni krov', 'veće stalno opterećenje (slojevi, šljunak ili zeleni krov)', 'krovnu ploču i zidove provjeriti na dodatno opterećenje');
   const level = C.some((c) => c.st === 'bad') ? 'bad' : C.some((c) => c.st === 'warn') ? 'warn' : 'ok';
   return { level, checks: C, serklazi: S };

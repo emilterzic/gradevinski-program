@@ -3,7 +3,7 @@
 Bazni građevinski program za EU: nacrt (PDF/BIM) → izmjera (AI prijedlog + ručno) → troškovnik → ugovor.
 Korisnici: **projektant** (opisi i količine, projektantski troškovnik) i **izvođač** (cijene, ponuda, ugovor).
 
-## Stanje: v0.37 (prosinac 2026.)
+## Stanje: v0.38 (prosinac 2026.)
 
 Web aplikacija u mapi `web/` (čisti HTML + JavaScript, bez build koraka):
 
@@ -59,6 +59,12 @@ Web aplikacija u mapi `web/` (čisti HTML + JavaScript, bez build koraka):
   izdvajanje etaže, presjek (uzdužni, poprečni, vodoravni) s klizačem, prozirni prikaz, svojstva kliknutog elementa
   (prozor, vrata, zid, balkon: mjere, etaža, pročelje, izvedba) uz stavke troškovnika. AI sažetak ima red „kontrola”
   (pročelja n/4, otvori pročitani i bez zida, balkoni viđeni na pročeljima a nisu u modelu).
+- **Konstrukcija objekata** (v0.38): nova vrsta programa za izvođače nosive konstrukcije (faza nakon iskopa). Nosivi zid od blok
+  opeke, pune opeke, betonskih blokova, kamena (primorske i kamene kuće), AB zidova, AB skeleta ili čelične konstrukcije s vijčanim
+  spojevima. Ploča „Konstrukcija: mjere” u 3D prikazu: debljina zida, unutarnji nosivi zidovi, stropna ploča (prijedlog L/30 iz
+  raspona), serklaži, trakasti temelj ili temeljna ploča, masa čelika po m² i antikorozivna zaštita, armatura po elementu (kg/m³).
+  3D prikaz u fazi konstrukcije crta zadane debljine, a čelik kao stupove HEA, grede IPE, X-spregove, podložne i čeone ploče s vijcima.
+  Ponuda ima popis količina (beton, armatura, zidovi, čelik) i preuzimanje CSV-a; statika ima provjere za kamen i čelik.
 - **Vrste tla ispod mjera jame** (v0.37): popis vrsta tla (zemlja, tvrdo tlo, kamen koji se razbija, ručni iskop) s cijenom po m³ koju
   korisnik mijenja; „+” dodaje vrstu kao dio jame.
 - **Pametniji AI asistent** (v0.36): dobiva kartu programa i stvarno stanje projekta (zgrada, jama, izvedba, troškovnik), razlikuje
@@ -132,6 +138,15 @@ zidanje blok opekom 90–150 €/m³, punom opekom 130–210 €/m³; beton C25/
 24–40 €/m², glineni crijep 30–40 €/m², lim 18–30 €/m²; ETICS 35–60 €/m², ventilirana fasada 53–143 €/m², drvena
 80–120 €/m²; prozori 159–302 €/m². Stavke bez javnog raspona (kamen, klinker, zeleni krov, klizne stijene, armatura,
 limarija) su procjena i treba ih zamijeniti ponudama.
+
+Konstrukcija (v0.38, izvori pregledani 4. 12. 2026.): beton s armaturom i oplatom 200–300 €/m³, ugradnja betona C25/30
+80–120 €/m³, oplata 11–40 €/m², zidanje blok opekom 90–150 €/m³, zidanje prirodnim kamenom 150–240 €/m³ (emajstor.hr);
+rebrasta armatura S500 oko 1,37 €/kg materijala (prosječne cijene DRSI, Slovenija), u programu 1,7 €/kg s ugradnjom; vruće
+pocinčana čelična konstrukcija s dobavom i montažom 2–4 €/kg (emajstor.hr), u programu 2,2 (izrada) + 0,65 (cinčanje) ili
+0,40 (premaz) + 0,70 (montaža) €/kg. Masa čelika: oko 55 kg/m² za nisku okvirnu zgradu, 90 kg/m² za visoku (BCIS/SCI
+„Costing steelwork” 2025.–2026.), optimizirane hale 33–36 kg/m². Armatura po elementu (kg/m³: temelji 60, podna ploča 50, AB zidovi
+80, serklaži 120, ploče 100, skelet 160) su uobičajene okvirne vrijednosti. Kameni zid: HRN EN 1998-1 tablica 9.2 (preporuka:
+nearmirano ziđe od prirodnog kamena najmanje 35 cm, vitkost najviše 9).
 
 Pravila statike: HKIG, „Zidane omeđene konstrukcije” (2021.), HRN EN 1996-1-1, HRN EN 1998-1 (tablica 9.3 za
 jednostavne zidane zgrade; vrijednosti u `PA_MIN` treba provjeriti prema važećem nacionalnom dodatku prije prodaje).

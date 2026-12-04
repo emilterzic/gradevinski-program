@@ -31,8 +31,8 @@ const out = execFileSync(process.execPath, ['--input-type=module', '-e', `
   const builds = [];
   for (const tlo of MD.OPT.tlo.opts) for (const tm of MD.OPT.temelji.opts) builds.push({ ...MD.DEFAULT_BUILD, tlo: tlo.id, temelji: tm.id });
   for (const k of ['konstrukcija', 'krovOblik', 'pokrov', 'fasada', 'stolarija', 'staklo', 'klizna']) for (const o of (MD.OPT[k] || {}).opts || []) builds.push({ ...MD.DEFAULT_BUILD, [k]: o.id });
-  for (const b of builds) for (const isk of [undefined, { d: 1.73 }, { d: 2, n: 0.5, sl: 0.3, dren: true, rp: 0 }, { d: 3, n: 1.5 }])
-    for (const it of MD.buildItems(km, b, isk)) for (const f of ['desc', 'basis', 'unit']) if (hr.test(it[f] || '')) bad.push(it.slot + '/' + it.key + ' ' + f + ': ' + it[f]);
+  for (const b of builds) for (const isk of [undefined, { d: 1.73 }, { d: 2, n: 0.5, sl: 0.3, dren: true, rp: 0 }, { d: 3, n: 1.5 }]) for (const kon of [undefined, {}, { unut: 12, zid: 0.3, ploca: 0.18, kg: 45, akz: 'boja' }])
+    for (const it of MD.buildItems(km, b, isk, kon)) for (const f of ['desc', 'basis', 'unit']) if (hr.test(it[f] || '')) bad.push(it.slot + '/' + it.key + ' ' + f + ': ' + it[f]);
   for (const list of Object.values(KAT)) for (const e of list) { const [d, u] = e.split('|'); if (t(d) === d) bad.push('katalog: ' + d); if (hr.test(t(u))) bad.push('jedinica: ' + u); }
   const eq = (a, b) => { if (a !== b) bad.push('očekivano „' + b + '”, dobiveno „' + a + '”'); };
   eq(t('Dubina iskopa'), 'Excavation depth'); eq(t('ⓘ Opseg objekta 12,5 m.'), 'ⓘ Building perimeter 12.5 m.'); eq(t('II. Zemljani radovi'), 'II. Earthworks');

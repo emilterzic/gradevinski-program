@@ -25,6 +25,7 @@ const GROUPS = [
   { id: 'g02', n: 'Zemljani radovi', ph: 'iskop' },
   { id: 'g03', n: 'Betonski i armiranobetonski radovi', ph: 'konstrukcija' },
   { id: 'g04', n: 'Zidarski radovi', ph: 'konstrukcija' },
+  { id: 'g15', n: 'Čelične konstrukcije', ph: 'konstrukcija' },
   { id: 'g05', n: 'Izolaterski radovi', ph: 'zavrsni' },
   { id: 'g06', n: 'Tesarski radovi', ph: 'krov' },
   { id: 'g07', n: 'Krovopokrivački radovi', ph: 'krov' },
@@ -134,7 +135,7 @@ const phaseName = (id) => (P.phases.find((p) => p.id === id) || {}).n || id;
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms); }
 
 /* ---------- primjer projekta (iz priloženih nacrta) ---------- */
-function slotToItem(g) { return { id: uid(), group: g.group, desc: g.desc, unit: g.unit, qty: g.qty, price: g.price, priceSrc: g.price != null ? g.src || 'kat' : null, phase: g.phase, status: 'ai', qtyMode: 'manual', basis: g.basis, slot: g.slot, key: g.key, opt: g.opt }; }
+function slotToItem(g) { return { id: uid(), group: g.group, desc: g.desc, unit: g.unit, qty: g.qty, price: g.price, priceSrc: g.price != null ? g.src || 'kat' : null, phase: g.phase, status: 'ai', qtyMode: 'manual', basis: g.basis, slot: g.slot, key: g.key, opt: g.opt, ...(g.arm != null ? { arm: g.arm } : {}) }; }
 function demoItems() {
   // K = okvirna tržišna cijena iz kataloga (čeka potvrdu kao i svaki AI prijedlog)
   const A = (group, desc, unit, qty, basis, phase, K, tag) => ({ id: uid(), group, desc, unit, qty, price: K ?? null, priceSrc: K != null ? 'kat' : null, phase: phase || groupOf(group).ph, status: 'ai', qtyMode: 'manual', basis, ...(tag || {}) });
@@ -171,9 +172,11 @@ function demoItems() {
 function syncArmatura(items) {
   const it = items.find((i) => i.key === 'armatura' && i.slot === 'arm');
   if (!it || it.status === 'rucno' || it.status === 'mjereno' || it.qtyMode === 'meas') return;
-  const bet = items.filter((i) => i.group === 'g03' && i.unit === 'm³').reduce((s, i) => s + (i.qty || 0), 0), q = Math.round(bet * MD.ARM_KG);
+  // armatura po elementu (it.arm kg/m³ iz mjera konstrukcije, v0.38), inače jednako za sav beton
+  const B3 = items.filter((i) => i.group === 'g03' && (i.unit === 'm³' || i.unit === tx('m³'))), bet = B3.reduce((s, i) => s + (i.qty || 0), 0), q = Math.round(B3.reduce((s, i) => s + (i.qty || 0) * (i.arm ?? MD.ARM_KG), 0));
   if (q !== it.qty) { it.qty = q; if (it.status === 'ok') it.status = 'ai'; }
-  it.basis = `Približno ${MD.ARM_KG} kg/m³ × ${fq(r2(bet))} m³ betona (procjena dok nema statičkog proračuna).`;
+  const per = B3.some((i) => i.arm != null);
+  it.basis = per ? TX`Po elementima: ${B3.filter((i) => i.qty > 0).map((i) => `${fq(r2(i.qty))} m³ × ${fq(i.arm ?? MD.ARM_KG)} kg/m³`).join(' + ')} (okvirno; točnu količinu daje plan armature).` : `Približno ${MD.ARM_KG} kg/m³ × ${fq(r2(bet))} m³ betona (procjena dok nema statičkog proračuna).`;
 }
 function newProject(name, demo) {
   return linkDoc({
@@ -796,6 +799,13 @@ const MODES = {
     rok: 'Rok se produljuje za dane u kojima se zbog oborina, raskvašenog ili smrznutog tla ili podzemne vode radovi ne mogu sigurno izvoditi, o čemu Izvođač odmah obavještava Naručitelja.',
     cl5n: 'Tlo, instalacije i odvoz', cl5: 'Količine se obračunavaju prema stvarno izvedenom stanju u sraslom tlu, utvrđenom izmjerom ili geodetskim snimkom prije i poslije iskopa. Cijene vrijede za kategoriju tla navedenu u ponudi; ako se naiđe na stijenu, podzemnu vodu, stare temelje ili otpad, Izvođač o tome odmah obavještava Naručitelja i ti se radovi obračunavaju po posebno dogovorenim cijenama. Naručitelj prije početka radova predaje podatke o položaju podzemnih instalacija; Izvođač ne odgovara za oštećenje instalacija koje nisu bile označene. Višak materijala Izvođač odvozi na odlagalište koje ima dozvolu. Podbetoniranje i potkopavanje postojećih temelja izvodi se isključivo u kampadama, prema projektu i uz nadzor ovlaštenog inženjera građevinarstva.',
     brze: [['Strojni iskop humusa d=30 cm s odlaganjem na gradilištu', 'm²', 'F', 'g02', 'Iskop humusa'], ['Široki strojni iskop zemlje III. kategorije s utovarom', 'm³', 'V', 'g02', 'Široki iskop'], ['Strojni iskop zemlje III. kategorije za trakaste temelje', 'm³', '', 'g02', 'Iskop za temelje'], ['Odvoz viška materijala na deponiju', 'm³', 'O', 'g02', 'Odvoz'], ['Planiranje i nabijanje dna iskopa', 'm²', 'D', 'g02', 'Planiranje dna'], ['Nasip i nabijanje šljunka ispod podne ploče d=30 cm', 'm³', '', 'g02', 'Nasip šljunka'], ['Zatrpavanje oko temelja materijalom iz iskopa uz nabijanje', 'm³', '', 'g02', 'Zatrpavanje'], ['Iskop u stijeni pikamerom', 'm³', '', 'g02', 'Iskop u stijeni'], ['Podbetoniranje postojećih temelja u kampadama', 'm³', '', 'g02', 'Podbetoniranje temelja'], ['Drenaža oko temelja: drenažna cijev, geotekstil, šljunak', 'm', 'P', 'g02', 'Drenaža'], ['Rad bagera', 'h', '', 'g02', 'Rad bagera'], ['Prijevoz kamionom kiperom', 'h', '', 'g02', 'Kamion'], ['Rušenje postojećeg objekta s odvozom', 'm³', '', 'g01', 'Rušenje']] },
+  konstr: { n: 'Konstrukcija objekata', groups: ['g03', 'g04', 'g15'], slots: ['temelji', 'zid', 'ploce', 'celik', 'arm'], g: 'g03', izv: ['temelji', 'konstrukcija'],
+    naslov: 'Ponuda za nosivu konstrukciju', doc: 'PONUDA ZA RADOVE NA NOSIVOJ KONSTRUKCIJI', file: 'Ponuda_konstrukcija', tko: 'Izvođač nosive konstrukcije (temelji, armiranobetonski i zidarski radovi, čelične konstrukcije)', primjer: 'AB stupovi 4 kubika po 260 eura',
+    toast: 'Konstrukcija objekata: zbrajaju se i prikazuju temelji, zidovi, stropne ploče, armatura i čelična konstrukcija.', ugovor: 'UGOVOR O IZVOĐENJU RADOVA NA NOSIVOJ KONSTRUKCIJI',
+    predmet: 'izvesti temelje i nosivu konstrukciju građevine (armiranobetonske, zidarske i čelične radove)',
+    rok: 'Rok se produljuje za dane u kojima se zbog niskih temperatura (betoniranje ispod +5 °C bez posebnih mjera), oborina ili jakog vjetra (montaža čelika i rad na visini) radovi ne mogu izvoditi prema pravilima struke, o čemu Izvođač odmah obavještava Naručitelja.',
+    cl5n: 'Projekt konstrukcije, materijal i kontrola kvalitete', cl5: 'Radovi se izvode prema glavnom i izvedbenom projektu konstrukcije, planovima armature i radioničkim nacrtima čelične konstrukcije, koje osigurava Naručitelj. Količine u ponudi izračunate su iz 3D modela i služe za ponudu; obračunavaju se stvarno ugrađene količine prema građevinskoj knjizi. Izvođač dostavlja dokaze kvalitete betona, armature, čelika i vijaka, a za čelične konstrukcije i potvrdu tvorničke kontrole proizvodnje prema HRN EN 1090. Betoniranje ne počinje bez pregleda armature od strane nadzornog inženjera. Skelu, oplatu i podupiranje osigurava Izvođač, osim ako je u ponudi drukčije navedeno.',
+    brze: [['Podložni beton C12/15 d=10 cm ispod temelja', 'm²', '', 'g03', 'Podložni beton'], ['Betoniranje AB stupova betonom C30/37 s oplatom', 'm³', '', 'g03', 'AB stupovi'], ['Betoniranje AB greda i nadvoja betonom C25/30 s oplatom', 'm³', '', 'g03', 'AB grede'], ['Betoniranje AB stubišta betonom C25/30 s oplatom', 'm³', '', 'g03', 'Stubište'], ['Armaturne mreže B500A (Q i R), dobava i postava', 'kg', '', 'g03', 'Armaturne mreže'], ['Zidanje pregradnih zidova blok opekom d=10 cm', 'm²', '', 'g04', 'Pregradni zidovi'], ['Čelični stupovi HEA, dobava, izrada i montaža s vijčanim spojevima', 'kg', '', 'g15', 'Čelični stupovi'], ['Čelične grede IPE, dobava, izrada i montaža s vijčanim spojevima', 'kg', '', 'g15', 'Čelične grede'], ['Spregovi od okruglog čelika ili L-profila s čvornim limovima i vijcima', 'kg', '', 'g15', 'Spregovi'], ['Ojačanje postojeće konstrukcije čeličnim profilima s vijčanim spojevima, bušenje i kemijska sidra', 'kg', '', 'g15', 'Ojačanje čelikom'], ['Kemijska sidra M16 u beton, dobava i ugradnja', 'kom', '', 'g15', 'Kemijska sidra'], ['Skela, oplatni sustav i podupiranje (najam)', 'paušal', '1', 'g03', 'Skela i oplata']] },
   stolarija: { n: 'Građevinska stolarija', groups: ['g10'], slots: ['stolarija'], g: 'g10', izv: ['stolarija', 'staklo', 'klizna'],
     naslov: 'Ponuda za stolariju', doc: 'PONUDA ZA GRAĐEVINSKU STOLARIJU', file: 'Ponuda_stolarija', tko: 'Prodavatelj i montažer građevinske stolarije (prozori, vrata, rolete, staklene ograde)', primjer: 'komarnici 8 komada po 45 eura',
     toast: 'Građevinska stolarija: zbrajaju se i prikazuju samo prozori, vrata i ograde.', ugovor: 'UGOVOR O ISPORUCI I UGRADNJI GRAĐEVINSKE STOLARIJE',
@@ -819,6 +829,7 @@ function lastMode() { try { const al = allowedModes(); let m = null; try { m = l
 function setMode(m) {
   P.mode = allowedModes().includes(m) ? m : allowedModes()[0];
   try { localStorage.setItem('gp.mode', P.mode); } catch {}
+  if (P.mode === 'konstr') { const fresh = !P.konstr; P.konstr ||= {}; ensureArm(); if (fresh && P.model && P.items.some((i) => ['temelji', 'zid', 'ploce'].includes(i.slot))) applySlots(['temelji', 'zid', 'ploce', 'celik'], true); }
   if (isTrade() && P.model && tradeSlots().length && !P.items.some((i) => TM().slots.includes(i.slot))) applySlots(tradeSlots(), true);
   if (P.contract && !P.contract.edited) P.contract = null;
   touch(false); renderAll();
@@ -919,6 +930,20 @@ function tradeExtra(Q) {
           toast(`Ponuda je složena po pozicijama: ${poz.length}. Upiši cijene.`); again(); };
       } };
   }
+  if (P.mode === 'konstr') {
+    const K = konD(); if (!K) return none;
+    const its = ITEMS(), m3 = (i) => i.unit === 'm³' || i.unit === tx('m³'), rows = its.filter((i) => i.slot && ['temelji', 'zid', 'ploce', 'celik'].includes(i.slot) && i.qty > 0);
+    const sum = konSum(), ks = MD.optOf('konstrukcija', P.build.konstrukcija);
+    return { html: `<details class="kp-mat" ${krovMatOpen ? 'open' : ''}><summary>Količine konstrukcije iz 3D modela <span>${TX`beton ${uQty(r2(sum.bet), 'm³')} ${uUnit('m³')} · armatura ${fq(Math.round(sum.arm))} kg`}${sum.cel ? ' ' + TX`· čelik ${fq(Math.round(sum.cel))} kg` : ''}</span></summary>
+      <p class="note"><b>${esc(ks.n)}</b>; <span>${K.steel ? TX`čelik ${fq(K.kg)} kg/m² etaže, ${K.akz === 'boja' ? 'premaz' : 'vruće cinčanje'}` : TX`zid ${fq(Math.round(K.t * 100))} cm, stropna ploča ${fq(Math.round(K.d * 100))} cm (raspon do ${fq(r2(K.L))} m)`}</span>. <span>Mjere mijenjaš u 3D prikazu: Izvedba i cijene → Konstrukcija: mjere.</span></p>
+      <table class="kp-mt"><thead><tr><th>Element</th><th>Količina</th><th>Armatura</th></tr></thead><tbody>${rows.map((i) => `<tr><td>${esc(i.desc)}</td><td class="n"><b>${uQty(i.qty, i.unit)}</b> ${esc(uUnit(i.unit))}</td><td class="n">${m3(i) && i.group === 'g03' ? fq(Math.round(i.qty * (i.arm ?? MD.ARM_KG))) + ' kg' : ''}</td></tr>`).join('')}</tbody></table>
+      <div class="kp-act"><button class="btn" id="kpKonCsv" type="button">Preuzmi količine (.csv)</button></div>
+      <p class="note">Količine i armatura su okvirne (iz 3D modela i uobičajenih vrijednosti). Konstrukciju dokazuje i ovjerava ovlašteni inženjer građevinarstva; za ugovor vrijede količine iz projekta i građevinske knjige.</p></details>`,
+      bind(W) {
+        $('.kp-mat', W).ontoggle = (e) => { krovMatOpen = e.target.open; };
+        $('#kpKonCsv', W).onclick = () => saveFile(`Kolicine_konstrukcija_${safeName(P.name)}.csv`, '\ufeff' + [tx('Element'), tx('Količina'), tx('Jedinica'), tx('Armatura (kg)')].join(';') + '\r\n' + rows.map((i) => `"${i.desc.replace(/"/g, "'")}";${String(i.qty).replace('.', ',')};${i.unit};${m3(i) && i.group === 'g03' ? Math.round(i.qty * (i.arm ?? MD.ARM_KG)) : ''}`).join('\r\n'), 'text/csv');
+      } };
+  }
   if (P.mode === 'zemlja') {
     const pit = iskopQ(), V = pit ? pit.Vodvoz : ITEMS().filter((i) => i.unit === 'm³' && /iskop/i.test(i.desc) && !/nasip|zatrpavanj/i.test(i.desc)).reduce((a, i) => a + (i.qty || 0), 0), k = pit ? rastK() : (P.krov && +P.krov.rast) || 1.25, kam = (P.krov && +P.krov.kam) || 10;
     return { html: `<details class="kp-mat" ${krovMatOpen ? 'open' : ''}><summary>Odvoz: koliko tura kamiona <span>${V ? 'broj tura: ' + Math.ceil(V * k / kam) : 'nema stavki iskopa'}</span></summary>
@@ -937,6 +962,7 @@ function renderKrovPonuda() {
   const t = totals(), Q = krovQ(), its = ITEMS(), flat = P.build.krovOblik === 'flat', mz = P.krov && +P.krov.marza > 0 ? +P.krov.marza : 0, mat = isKrov() ? krovMaterijal() : null, T = TM(), ex = tradeExtra(Q);
   const noModel = 'Model još nije složen. Učitaj nacrt i u 3D prikazu pokreni „AI: složi 3D model iz nacrta”, ili upiši količine ručno.';
   const info = !Q ? noModel : P.mode === 'zemlja' ? (() => { const g = iskopQ(); return `Iz 3D modela: tlocrt <b>${fq(r2(Q.A))} m²</b>, opseg ${fq(r2(Q.per))} m. ${g ? `Iskop: dubina <b>${fq(g.d)} m</b>, ${MD.pokosTxt(g.n)}, radni prostor ${fq(g.rp)} m, obujam <b>${fq(r2(g.V))} m³</b>.` : 'Dubina iskopa još nije zadana.'} Dubinu, tlo i prateće radove mijenjaš u 3D prikazu.`; })()
+    : P.mode === 'konstr' ? (() => { const K = konD(); return `<span>${TX`Iz 3D modela: tlocrt ${fq(r2(Q.A))} m², opseg ${fq(r2(Q.per))} m, stropne ploče ${fq(r2(Q.slabA))} m²`}</span> (${etz(MD.floorsAll(P.model))}). <span>${tx('Konstrukcija')}:</span> <b>${esc(tx(MD.optOf('konstrukcija', P.build.konstrukcija).n))}</b>; <span>${tx('Temelji')}:</span> <b>${esc(tx(MD.optOf('temelji', P.build.temelji).n))}</b>${K && !K.steel ? `; <span>${TX`zid ${fq(Math.round(K.t * 100))} cm, ploča ${fq(Math.round(K.d * 100))} cm`}</span>` : ''}. <span>Vrstu i mjere mijenjaš u 3D prikazu.</span>`; })()
     : P.mode === 'stolarija' ? `Iz 3D modela: prozora <b>${Q.winN}</b> (${fq(r2(Q.winA))} m²), kliznih stijena ${Q.slideN}, ulaznih vrata ${Q.doorN}${Q.railGlass ? `, staklene ograde ${fq(r2(Q.railGlass))} m` : ''}. Materijal: ${esc(MD.optOf('stolarija', P.build.stolarija).n)}, ${esc(MD.optOf('staklo', P.build.staklo).n.toLowerCase())}; mijenjaš ga u 3D prikazu.`
     : `Krov iz 3D modela: ploha <b>${fq(r2(Q.roofA))} m²</b>${flat ? '' : `, nagib ${fq(r2(Q.pitch))}°`}, streha ${fq(r2(Q.eaveL))} m, pokrov: ${esc(MD.optOf('pokrov', P.build.pokrov).n.toLowerCase())}. Oblik i pokrov mijenjaš u 3D prikazu.`;
   $('#trosWrap').innerHTML = `<div class="kp">
@@ -1491,7 +1517,7 @@ function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 15) und
 // Zamijeni stavke troškovnika koje ovise o izvedbi. Ručno upisane ili izmjerene količine ostaju; cijena ostaje ako se opcija nije promijenila.
 function applySlots(slots, force) {
   if (!ensureModel()) return 0;
-  const gen = MD.buildItems(P.model, P.build, iskopArg()); let n = 0;
+  const gen = MD.buildItems(P.model, P.build, iskopArg(), konArg()); let n = 0;
   for (const slot of slots) {
     if (slot === 'stolarija' && P.krov && P.krov.poz) continue; // stolarija je složena po pozicijama: zbirne stavke se ne vraćaju
     const old = P.items.filter((i) => i.slot === slot), g = gen.filter((x) => x.slot === slot);
@@ -1529,7 +1555,25 @@ function pitSpec() {
   return { bottom: g.bottom, top: g.top, d: g.d, fp: P.model.fp, heap: g.Vodvoz * rastK(), swap: !!g.swap, labels: [uText(TX`Z dubina ${fq(g.d)} m`), uText(TX`iskop ${fq(r2(g.V))} m³ · dno ${fq(r2(g.Ab))} m²`),
     uText(TX`X širina ${fq(r2(g.X))} m`), uText(TX`Y duljina ${fq(r2(g.Y))} m`)] }; // u 3D-u kratko (mjera dna); vrh s pokosom piše u ploči
 }
-function v3dBuild() { V.pitSpec = pitSpec(); V.build(P.model, P.build); }
+function v3dBuild() { V.pitSpec = pitSpec(); V.kon = konArg(); V.build(P.model, P.build); }
+// Konstrukcija objekata (v0.38): mjere nosive konstrukcije P.konstr (debljine, unutarnji zidovi, temelji, čelik, armatura po elementu).
+// null = stari izračun (tipske mjere); mijenja se samo preko setKon(). Mjere su okvirne: konačne daje statički proračun.
+function konArg(p = P) { return p.konstr ? MD.normKon(p.konstr) : null; }
+function konD() { try { return P.model ? MD.konDims(P.model, P.build, konArg() || {}) : null; } catch { return null; } }
+function ensureArm() { if (!P.items.some((i) => i.slot === 'arm')) P.items.push({ id: uid(), group: 'g03', desc: tx('Armatura B500B, dobava, savijanje i postava'), unit: 'kg', qty: 0, price: MD.PRICE.armatura, priceSrc: 'kat', phase: 'konstrukcija', status: 'ai', qtyMode: 'manual', basis: '', slot: 'arm', key: 'armatura' }); }
+function setKon(patch, quiet) {
+  if (!ensureModel()) { toast('Za konstrukciju prvo treba 3D model: učitaj nacrt ili zadaj dimenzije.'); return null; }
+  const prev = konArg(), next = patch === null ? {} : MD.normKon({ ...(P.konstr || {}), ...patch, arm: patch.arm === null ? undefined : { ...(P.konstr?.arm || {}), ...(patch.arm || {}) } });
+  if (JSON.stringify(next) === JSON.stringify(prev)) return konD();
+  if (!quiet) pushUndo();
+  P.konstr = next; ensureArm();
+  applySlots(['temelji', 'zid', 'ploce', 'celik'], true);
+  if (P.contract && !P.contract.edited) P.contract = null;
+  touch();
+  if (V && view === '3d') { v3dBuild(); renderSide3d(); renderStages3d(); }
+  renderCounts();
+  return konD();
+}
 function applyPit() { if (V && V.model && JSON.stringify(V.pitSpec || null) !== JSON.stringify(pitSpec())) V.setPit(pitSpec()); }
 let pitStageFor = null; // projekt kojem je 3D već jednom prebačen na fazu iskopa (da se odabir faze poslije poštuje)
 function setIskop(patch, quiet) {
@@ -1880,6 +1924,7 @@ const PARTS3D = {
   temelji: { n: 'Temelji i podna ploča', f: (i) => i.phase === 'temelji', bk: 'temelji' },
   zidovi: { n: 'Zidovi', f: (i) => i.group === 'g04' || i.slot === 'zid', bk: 'konstrukcija' },
   konstrukcija: { n: 'AB konstrukcija', f: (i) => i.group === 'g03' && i.phase !== 'temelji', bk: 'konstrukcija' },
+  celik: { n: 'Čelična konstrukcija', f: (i) => i.group === 'g15' || i.slot === 'celik', bk: 'konstrukcija' },
   fasada: { n: 'Fasada', f: (i) => i.group === 'g09' || i.slot === 'fasada' || (i.group === 'g04' && /vanjsk/i.test(i.desc)), bk: 'fasada' },
   krov: { n: 'Krovište i pokrov', f: (i) => i.group === 'g06' || i.group === 'g07' || i.slot === 'krovK' || i.slot === 'pokrov', bk: 'krovOblik' },
   limarija: { n: 'Limarija (oluci, opšavi)', f: (i) => i.group === 'g08', bk: 'pokrov' },
@@ -2211,20 +2256,65 @@ function renderStages3d() {
   }).join('');
   $$('#v3dStages [data-st]').forEach((b) => b.onclick = () => { v3dStage = +b.dataset.st; V?.setStage(v3dStage); renderStages3d(); });
 }
+// Konstrukcija: mjere (v0.38). Debljine u cm (u američkim jedinicama u inčima), duljina unutarnjih zidova u m, armatura u kg/m³.
+// Prazno polje = prijedlog programa (placeholder). Sve ide kroz setKon(); 3D, stavke i statika se odmah preračunaju.
+function konSum() {
+  const its = ITEMS(), m3 = (i) => i.unit === 'm³' || i.unit === tx('m³');
+  const bet = its.filter((i) => i.group === 'g03' && m3(i)).reduce((a, i) => a + (i.qty || 0), 0), arm = its.filter((i) => i.slot === 'arm').reduce((a, i) => a + (i.qty || 0), 0);
+  const zid = its.filter((i) => i.slot === 'zid' && (i.unit === 'm²' || i.unit === tx('m²'))).reduce((a, i) => a + (i.qty || 0), 0), cel = its.filter((i) => i.slot === 'celik' && i.key === 'celik').reduce((a, i) => a + (i.qty || 0), 0);
+  return { bet, arm, zid, cel };
+}
+function thIn(m) { return m == null ? '' : US ? uLenIn(m) : fq(Math.round(m * 1000) / 10); } // debljina za polje: cm (ili inči)
+function thRd(str) { const t = String(str || '').trim(); if (!t) return null; if (US) return /^[\d.,\s]+$/.test(t) ? uLenRd(t + '"') : uLenRd(t); const n = parseNum(t); return n == null ? null : n > 3 ? n / 100 : n; } // „25” = 25 cm, „0,25” = 0,25 m
+function konHtml() {
+  const K = konD(); if (!K) return '';
+  const S = K.set || {}, ks = MD.optOf('konstrukcija', P.build.konstrukcija), steel = K.steel, zid = !!ks.zid, tr = P.build.temelji === 'trakasti', pl = P.build.temelji === 'ploca', sum = konSum();
+  const f = (id, lab, v, ph, note, rd) => `<label class="kon-f"><span>${lab}</span><input id="${id}" data-kf="${id}" inputmode="decimal" value="${v}" placeholder="${ph}" ${rd ? 'readonly' : ''}>${note ? `<i>${note}</i>` : ''}</label>`;
+  const A = K.arm, AN = [['temelj', 'Temelji'], ['podna', 'Podna ploča'], ['zid', 'AB zidovi'], ['serklaz', 'Serklaži, grede'], ['ploca', 'Stropne ploče'], ['skelet', 'AB skelet']];
+  return `<div class="box kon"><div class="kon-h"><h3>Konstrukcija: mjere</h3><span class="spacer"></span><button class="btn small" id="konReset" type="button" title="Sve mjere vrati na prijedlog programa">Prijedlog programa</button></div>
+    <p class="note"><b>${esc(ks.n)}</b>. <span>Mjere su iz 3D modela i uobičajenih pravila struke; upiši svoje, prazno polje znači prijedlog programa. Konačne dimenzije daje statički proračun.</span></p>
+    <div class="kon-grid">
+      ${steel ? f('konKg', 'Čelik (kg/m² etaže)', S.kg != null ? fq(S.kg) : '', fq(K.kgS), 'hala 30–40, katna zgrada 50–90') : f('konZid', 'Nosivi zid (cm)', S.zid != null ? thIn(S.zid) : '', thIn(K.tDef), ks.u === 'm²' ? 'cijena zida raste s debljinom' : '')}
+      ${steel ? `<label class="kon-f"><span>Antikorozivna zaštita</span><select id="konAkz" class="btn"><option value="cink" ${K.akz !== 'boja' ? 'selected' : ''}>Vruće cinčanje</option><option value="boja" ${K.akz === 'boja' ? 'selected' : ''}>Premaz (temeljni i završni)</option></select><i>uz more: cinčanje</i></label>`
+        : P.build.konstrukcija !== 'skelet' ? f('konUnut', 'Unutarnji nosivi zidovi po etaži (m)', S.unut != null ? uLenIn(S.unut) : '', uLenIn(K.unutEst), 'procjena 40 % opsega; upiši s nacrta') : ''}
+      ${steel ? f('konPl', 'Spregnuta ploča (cm)', thIn(0.12), '', 'trapezni lim + beton', true) : f('konPl', 'Stropna ploča (cm)', S.ploca != null ? thIn(S.ploca) : '', thIn(K.dS), TX`raspon do ${fq(r2(K.L))} m, prijedlog L/30`)}
+      ${zid ? f('konSerk', 'Vertikalni serklaž (cm)', S.serk != null ? thIn(S.serk) : '', thIn(Math.min(K.t, 0.25)), '× debljina zida') : ''}
+      ${tr ? f('konTb', 'Trakasti temelj: širina (cm)', S.temB != null ? thIn(S.temB) : '', thIn(K.temBS), 'zid + 20 cm ili više') + f('konTh', 'Trakasti temelj: visina (cm)', S.temH != null ? thIn(S.temH) : '', thIn(0.6), 'dno ispod granice smrzavanja') : ''}
+      ${pl ? f('konPd', 'Temeljna ploča (cm)', S.plD != null ? thIn(S.plD) : '', thIn(0.3), '') : ''}
+    </div>
+    <details class="kon-arm" ${openGrp.has('konArm') ? 'open' : ''} data-nounit><summary>Armatura po elementu (kg/m³ betona)</summary>
+      <div class="kon-grid">${AN.map(([k, n]) => f('konA_' + k, n, S.arm && S.arm[k] != null ? fq(S.arm[k]) : '', fq(MD.ARM_DEF[k]), '')).join('')}</div>
+      <p class="note">Uobičajene okvirne vrijednosti za stambene zgrade; stvarnu količinu daje plan armature.</p></details>
+    <div class="kon-sum"><span>Beton <b>${uQty(r2(sum.bet), 'm³')} ${esc(uUnit('m³'))}</b></span><span>Armatura <b>${fq(Math.round(sum.arm))} kg</b></span>${sum.zid ? `<span>Zidovi <b>${uQty(r2(sum.zid), 'm²')} ${esc(uUnit('m²'))}</b></span>` : ''}${sum.cel ? `<span>Čelik <b>${fq(Math.round(sum.cel))} kg</b></span>` : ''}</div></div>`;
+}
+function bindKon(side) {
+  const box = $('.kon', side); if (!box) return;
+  const map = { konZid: 'zid', konPl: 'ploca', konSerk: 'serk', konTb: 'temB', konTh: 'temH', konPd: 'plD' };
+  $$('[data-kf]', box).forEach((el) => { if (el.readOnly) return; el.onchange = () => {
+    const id = el.dataset.kf, v = el.value.trim();
+    if (map[id]) setKon({ [map[id]]: v === '' ? null : thRd(v) });
+    else if (id === 'konUnut') setKon({ unut: v === '' ? null : uLenRd(v) });
+    else if (id === 'konKg') setKon({ kg: v === '' ? null : parseNum(v) });
+    else if (id.startsWith('konA_')) setKon({ arm: { [id.slice(5)]: v === '' ? null : parseNum(v) } });
+  }; });
+  const ak = $('#konAkz', box); if (ak) ak.onchange = () => setKon({ akz: ak.value });
+  const ar = $('.kon-arm', box); if (ar) ar.ontoggle = () => { ar.open ? openGrp.add('konArm') : openGrp.delete('konArm'); };
+  $('#konReset', box).onclick = () => { setKon(null); toast('Mjere konstrukcije vraćene na prijedlog programa.'); };
+}
 // kartica Izvedba: odluke o izvedbi s okvirnim cijenama za ovaj objekt + informativna statika
 function izvedbaHtml() {
   const m = P.model, B = P.build, flat = B.krovOblik === 'flat';
   const grp = (k) => {
     const def = MD.OPT[k], cur = MD.optOf(k, B[k]);
     const opts = def.opts.filter((o) => k !== 'pokrov' || (flat ? o.ravni : o.kosi));
-    const cost = (id) => MD.slotCost(m, { ...B, [k]: id }, MD.COST_OF[k], iskopArg()), c0 = cost(cur.id);
+    const cost = (id) => MD.slotCost(m, { ...B, [k]: id }, MD.COST_OF[k], iskopArg(), konArg()), c0 = cost(cur.id);
     return `<details class="ogrp" data-g="${k}" ${openGrp.has(k) ? 'open' : ''}><summary><span class="gn">${esc(def.n)}</span><span class="gv">${esc(cur.n)}</span><span class="gc">${k === 'staklo' || k === 'klizna' ? '' : eur0(c0)}</span></summary>
       <div class="opts">${opts.map((o) => { const c = cost(o.id), d = c - c0; return `<button class="opt" data-bk="${k}" data-bv="${o.id}" aria-pressed="${o.id === cur.id}">
         <span class="on">${esc(o.n)}${o.nacrt ? ' <i>nacrt</i>' : ''}</span><span class="pr">${o.id === cur.id ? eur0(c) : (d >= 0 ? '+ ' : '− ') + eur0(Math.abs(d))}</span>
         <span class="nt">${esc(o.note || '')}${o.p ? ` · ${fq(o.p)} €/${o.u}` : ''}</span></button>`; }).join('')}</div></details>`;
   };
-  const st = MD.statika(m, B), ICON = { ok: '✓', warn: '!', bad: '✕', info: 'i' }, nW = st.checks.filter((c) => c.st === 'warn' || c.st === 'bad').length;
-  return `${P.mode === 'zemlja' || (!isTrade() && MD.normIskop(P.iskop)) ? iskopHtml() : ''}
+  const st = MD.statika(m, B, konArg()), ICON = { ok: '✓', warn: '!', bad: '✕', info: 'i' }, nW = st.checks.filter((c) => c.st === 'warn' || c.st === 'bad').length;
+  return `${P.mode === 'zemlja' || (!isTrade() && MD.normIskop(P.iskop)) ? iskopHtml() : ''}${P.mode === 'konstr' || (!isTrade() && P.konstr) ? konHtml() : ''}
   <div class="box"><div style="display:flex;align-items:baseline;gap:8px"><h3>Izvedba</h3><span class="spacer"></span><button class="btn small" id="bUndo" ${undoStack.length ? '' : 'disabled'} title="Vrati zadnju promjenu izvedbe ili AI promjenu">↶ Vrati</button></div>
     ${P.buildLinked ? `<div class="bsum"><span>Stavke izvedbe u troškovniku</span><b>${eur0(buildCost())}</b></div><p class="note">Odaberi opciju: 3D model i stavke troškovnika odmah se zamijene. Cijene su okvirne tržišne (bez PDV-a) i čekaju tvoju potvrdu. Ručno upisane količine ostaju.</p>`
       : `<p class="note">Troškovnik još nema stavke izvedbe (iskop, temelji, zidovi, krov, fasada, stolarija). Mogu ih izračunati iz 3D modela.</p><button class="btn primary" id="bLink">Dodaj stavke izvedbe u troškovnik</button>`}</div>
@@ -2233,7 +2323,7 @@ function izvedbaHtml() {
   <div class="box stat lvl-${st.level}"><h3>${st.level === 'ok' ? 'Statika: osnovna pravila zadovoljena' : TX`Statika: ${nW} ${nW === 1 ? 'upozorenje' : 'upozorenja'}`}</h3>
     <label class="note" for="szSel">Potresno područje: a_g·S (karta potresnih područja RH, povratno razdoblje 475 g.)</label>
     <select id="szSel" class="btn"><option value="">nije odabrano</option>${MD.OPT.seizmika.opts.map((o) => `<option value="${o.id}" ${B.seizmika === o.id ? 'selected' : ''}>${esc(o.n)}</option>`).join('')}</select>
-    <ul class="chk">${st.checks.map((c) => `<li class="${c.st}"><span class="ic" aria-hidden="true">${ICON[c.st]}</span><div><b>${esc(c.n)}</b>: ${esc(c.v)}<span>${esc(c.req)}</span></div></li>`).join('')}</ul>
+    <ul class="chk">${st.checks.map((c) => `<li class="${c.st}"><span class="ic" aria-hidden="true">${ICON[c.st]}</span><div><b>${esc(c.n)}</b>: <bdi>${esc(c.v)}</bdi><span>${esc(c.req)}</span></div></li>`).join('')}</ul>
     <p class="note">Informativna provjera prema osnovnim pravilima normi HRN EN 1996-1-1 (ziđe), HRN EN 1992-1-1 (beton) i HRN EN 1998-1 (potres). Ne zamjenjuje statički proračun: konstrukciju mora dokazati i ovjeriti ovlašteni inženjer građevinarstva.</p></div>`;
 }
 /* ---------- BIM alati: etaže, presjek, prozirni prikaz, struktura modela, svojstva elementa ---------- */
@@ -2303,7 +2393,7 @@ function elemCard(pt) {
   const row = (a, b) => `<tr><td>${a}</td><td class="n">${b}</td></tr>`; let t, r;
   if (el.k === 'otvor') { const o = el.o; t = tx(o.t === 'door' ? 'Vrata' : o.t === 'slide' ? 'Klizna stijena / izlog' : 'Prozor'); r = row('Mjere (š × v)', `${fq(o.w)} × ${fq(o.h)} m`) + row('Površina', `${fq(r2(o.w * o.h))} m²`) + (o.t === 'win' ? row('Parapet', `${fq(r2(o.s - MD.levelsOf(v)[el.st]))} m`) : '') + row('Izvedba', esc(MD.optOf('stolarija', P.build.stolarija).n)); }
   else if (el.k === 'balkon') { const b = el.b; t = tx('Balkon'); r = row('Mjere (š × istak)', `${fq(b.w)} × ${fq(b.d)} m`) + row('Površina', `${fq(r2(b.w * b.d))} m²`) + row('Ograda', tx(b.rail === 'staklo' ? 'staklena' : b.rail === 'metal' ? 'metalna' : 'zidana')) + row('Ponavlja se na etaža', String(b.ys.length)); }
-  else { t = tx('Vanjski zid'); r = row('Duljina', `${fq(r2(el.e.L))} m`) + row('Visina etaže', `${fq(r2(el.h))} m`) + row('Površina (bruto)', `${fq(r2(el.e.L * el.h))} m²`) + row('Konstrukcija', esc(MD.optOf('konstrukcija', P.build.konstrukcija).n)) + row('Fasada', esc(MD.optOf('fasada', P.build.fasada).n)); }
+  else { t = tx('Vanjski zid'); r = row('Duljina', `${fq(r2(el.e.L))} m`) + row('Visina etaže', `${fq(r2(el.h))} m`) + row('Površina (bruto)', `${fq(r2(el.e.L * el.h))} m²`) + row('Konstrukcija', esc(MD.optOf('konstrukcija', P.build.konstrukcija).n)) + (P.konstr ? (() => { const K = konD(); return K ? row('Debljina nosivog zida', `${fq(Math.round(K.t * 100))} cm`) : ''; })() : '') + row('Fasada', esc(MD.optOf('fasada', P.build.fasada).n)); }
   return `<div class="elcard"><b>${t}</b> <span class="note"><span>${where}</span> · <span>${lab}</span></span><table>${r}</table></div>`;
 }
 function prikazHtml() {
@@ -2335,7 +2425,7 @@ function renderSide3d() {
       renderSide3d(); renderStages3d(); renderCounts();
       if (n) toast(`${o.n}: zamijenjeno ${n} ${n === 1 ? 'stavka' : 'stavki'} u troškovniku.`);
     });
-    bindObjekt(side); bindIskop(side);
+    bindObjekt(side); bindIskop(side); bindKon(side);
     $('#szSel').onchange = (e) => { setBuild({ seizmika: e.target.value || null }); renderSide3d(); };
     $('#bUndo').onclick = () => undoLast();
     const bl = $('#bLink'); if (bl) bl.onclick = () => { pushUndo(); P.buildLinked = true; if (!P.items.some((i) => i.slot === 'arm')) P.items.push({ id: uid(), group: 'g03', desc: 'Armatura B500B, dobava, savijanje i postava', unit: 'kg', qty: 0, price: MD.PRICE.armatura, priceSrc: 'kat', phase: 'konstrukcija', status: 'ai', qtyMode: 'manual', basis: '', slot: 'arm', key: 'armatura' }); const n = applySlots(linkSlots()); touch(); renderSide3d(); renderStages3d(); toast(`Dodano ${n} stavki izvedbe kao AI prijedlozi.`); };
@@ -2442,7 +2532,8 @@ ${LANG === 'en' ? 'Odgovaraj kratko, NA ENGLESKOM (korisnik koristi englesko su�
 KAKO JE PROGRAM SLOŽEN (ovo su različite stvari, ne miješaj ih):
 1. ZGRADA (objekt, 3D model): tlocrt, etaže, visine, krov, otvori, balkoni. Izvor: AI čitanje nacrta, primjer ili dimenzije koje je zadao korisnik. Mijenja se alatom model_3d.
 2. JAMA (iskop, zemljani radovi) ispod zgrade. Dno jame = tlocrt zgrade + radni prostor sa svake strane, ili ručni obris koji je zadao korisnik. Mjere jame: X = širina (vodoravno na nacrtu), Y = duljina (druga stranica), Z = dubina; pokos stranica; vrsta tla s cijenom po m³ i vlastite vrste tla korisnika; šljunak, zatrpavanje, drenaža. Mijenja se SAMO alatom iskop.
-3. IZVEDBA: odluke (tlo, temelji, konstrukcija, krov, fasada, stolarija…) koje mijenjaju 3D model i pune stavke troškovnika okvirnim cijenama. Alat odaberi_izvedbu.
+3. IZVEDBA: odluke (tlo, temelji, konstrukcija, krov, fasada, stolarija…) koje mijenjaju 3D model i pune stavke troškovnika okvirnim cijenama. Alat odaberi_izvedbu (vrste nosive konstrukcije: opeka, betonski blok, kamen, AB zidovi, AB skelet, čelična konstrukcija s vijčanim spojevima).
+3a. MJERE KONSTRUKCIJE (vrsta programa Konstrukcija objekata): debljina nosivog zida, unutarnji nosivi zidovi (m po etaži), debljina stropne ploče, serklaž, trakasti temelj ili temeljna ploča, masa čelika kg/m² i antikorozivna zaštita, armatura kg/m³ po elementu. Alat konstrukcija. To su okvirne mjere za ponudu; konačne daje statički proračun ovlaštenog inženjera.
 4. TROŠKOVNIK / PONUDA: stavke (opis, jedinica, količina, cijena, obrazloženje). Alati popis_stavki, dodaj_stavke, promijeni_stavku, obrisi_stavke, upisi_cijene, dodaj_fazu. Stavke iskopa, odvoza, nasipa, zatrpavanja i drenaže nastaju iz jame: mijenjaj ih kroz alat iskop, ne ručno.
 5. UGOVOR: tekst_ugovora, zamijeni_ugovor, podaci_projekta (stranke, OIB, adrese, rokovi).
 6. NACRT (PDF): popis_nacrta, tekst_nacrta (kote, nazivi prostorija, površine sa stranice). 3D model iz nacrta korisnik slaže gumbom „AI: složi 3D model iz nacrta” (ti ga ne pokrećeš).
@@ -2451,7 +2542,8 @@ KOJI ALAT ZA ŠTO:
 - „širina”, „duljina”, „dubina”, „jama”, „iskop”, „kubikaža iskopa”, „N puta M metara” u zemljanim radovima → alat iskop (sirinaX, duljinaY, dubina). Primjer: „promijeni duljinu na 15 m, širinu na 25 i dubinu stavi 7 m” = iskop { sirinaX: 25, duljinaY: 15, dubina: 7 }. „Vrati jamu na tlocrt” = iskop { poTlocrtu: true }.
 - Zgradu (model_3d: tip ili dimenzije) mijenjaj SAMO kad korisnik izričito govori o zgradi, kući, objektu, etažama, visini zgrade ili krovu; tada pošalji korisnikTraziZgradu: true. Model pročitan s nacrta nikad ne zamjenjuj drugom vrstom objekta osim na izričit zahtjev. Ako nije jasno misli li korisnik na zgradu ili na jamu: u vrsti programa Zemljani radovi misli na jamu; inače pitaj jednim kratkim pitanjem.
 - Vrsta tla i cijena iskopa po m³ → iskop (tlo, cijenaTla ili vrsteTla), ne upisi_cijene. Primjer: „kamen je 30 eura po kubiku” = iskop { tlo: 'k67', cijenaTla: 30 }; „pola jame je kamen” = iskop { vrsteTla: [...] } s količinama.
-- Alati iskop, odaberi_izvedbu i popis_stavki bez argumenata vraćaju trenutno stanje: kad nisi siguran, prvo pročitaj stanje, pa tek onda mijenjaj.
+- Debljina zida ili ploče, „zidovi od 30 cm”, „ploča 18 cm”, „temelj 60 puta 80”, „čelik 45 kila po kvadratu”, „cinčano”, „armatura 110 kila po kubiku u pločama” → alat konstrukcija (u cm i kg kako je rekao korisnik). Vrsta konstrukcije („radimo u kamenu”, „čelična konstrukcija”) → odaberi_izvedbu { konstrukcija }.
+- Alati iskop, konstrukcija, odaberi_izvedbu i popis_stavki bez argumenata vraćaju trenutno stanje: kad nisi siguran, prvo pročitaj stanje, pa tek onda mijenjaj.
 
 KAKO RADIŠ:
 - Jasan zahtjev izvrši odmah alatima, bez traženja dopuštenja (jedan zahtjev može trebati više alata). Sve što napraviš ostaje AI prijedlog i korisnik ga poništava gumbom „Poništi AI”.
@@ -2480,6 +2572,7 @@ function aiStanje() {
     L.push(`JAMA: širina X ${fq(r2(g.X))} m × duljina Y ${fq(r2(g.Y))} m × dubina Z ${fq(g.d)} m; dno ${fq(r2(g.Ab))} m²; obujam ${fq(r2(g.V))} m³ (sraslo); ${MD.pokosTxt(g.n)}${g.n > 0 ? `, vrh ${fq(r2(g.Xt))} × ${fq(r2(g.Yt))} m` : ''}; ${g.manual ? 'obris zadan ručno' + (g.fits ? '' : ' (zgrada NE stane u dno jame)') : 'radni prostor ' + fq(g.rp) + ' m oko zgrade'}; odvoz ${fq(r2(g.Vodvoz * rastK()))} m³ rastresito; tlo: ${tl.n} ${fq(MD.tloCijena(tl.id, P.iskop))} €/m³${g.cij && g.cij[tl.id] != null ? ' (cijena koju je upisao korisnik)' : ''}${sp ? '; vlastite vrste tla: ' + sp.L.map((x, i) => `${x.n || 'bez naziva'} ${x.p == null ? 'bez cijene' : fq(x.p) + ' €/m³'} ${fq(r2(sp.q[i]))} m³`).join(', ') : ''}; šljunak ${fq(g.sl)} m, zatrpavanje ${g.zat ? 'da' : 'ne'}, drenaža ${g.dren ? 'da' : 'ne'}.`);
   } else L.push('JAMA: iskop nije zadan (dubinu uvijek zadaje korisnik).');
   L.push(`Izvedba: ${MD.BUILD_KEYS.map((k) => k + '=' + P.build[k]).join(', ')}, seizmika=${P.build.seizmika || 'nije odabrano'}.`);
+  { const K = P.konstr ? konD() : null; if (K) L.push(`KONSTRUKCIJA (mjere): ${K.steel ? `čelik ${fq(K.kg)} kg/m² etaže, zaštita ${K.akz === 'boja' ? 'premaz' : 'vruće cinčanje'}, spregnuta ploča 12 cm` : `zid ${fq(Math.round(K.t * 100))} cm, unutarnji nosivi zidovi ${fq(K.unut)} m po etaži${K.unutSet ? '' : ' (procjena)'}, stropna ploča ${fq(Math.round(K.d * 100))} cm (raspon do ${fq(r2(K.L))} m), serklaž ${fq(Math.round(K.s * 100))}/${fq(Math.round(K.t * 100))} cm`}; temelj ${P.build.temelji === 'trakasti' ? `${fq(Math.round(K.temB * 100))}/${fq(Math.round(K.temH * 100))} cm` : P.build.temelji === 'ploca' ? `ploča ${fq(Math.round(K.plD * 100))} cm` : 'samci'}; armatura kg/m³: ${Object.entries(K.arm).map(([k, v]) => k + ' ' + v).join(', ')}; ukupno beton ${fq(r2(konSum().bet))} m³, armatura ${fq(Math.round(konSum().arm))} kg${konSum().cel ? `, čelik ${fq(Math.round(konSum().cel))} kg` : ''}.`); }
   L.push(`Troškovnik: ${ITEMS().length} stavki, ${t.ai} čeka potvrdu, ukupno bez PDV-a ${eur(t.sum)}.`);
   L.push(`Vrste radova (grupa): ${GROUPS.map((x) => x.id + ' = ' + x.n).join('; ')}.`);
   L.push(`Faze: ${P.phases.map((x) => x.id + ' = ' + x.n).join('; ')}.`);
@@ -2535,12 +2628,23 @@ function aiTools() {
         const before = undoStack.length, g = setIskop(a.ukloni ? null : patch); if (undoStack.length > before) undoStack.pop(); // poništavanje ide preko AI koraka
         aiLog.push(g ? `⛏ iskop: dubina ${fq(g.d)} m, ${MD.pokosTxt(g.n)}, obujam ${fq(r2(g.V))} m³` : '⛏ iskop uklonjen'); if (g && patch.tla) aiLog.push(`⛏ vrste tla: ${MD.normTla(g.tla).length}`);
         return g ? { ok: true, dubina: g.d, sirinaX_m: r2(g.X), duljinaY_m: r2(g.Y), rucniObris: !!g.manual, objektStaneUJamu: g.fits, vrhX_m: r2(g.Xt), vrhY_m: r2(g.Yt), radniProstor: g.rp, pokos: g.n, obujam_m3: r2(g.V), dno_m2: r2(g.Ab), odvoz_m3: r2(g.Vodvoz * rastK()), zatrpavanje_m3: g.zat ? r2(g.Vzat) : 0, sljunak_m3: r2(g.Vsl), drenaza_m: g.dren ? r2(g.per0) : 0 } : { ok: true, uklonjeno: true }; } },
+    { name: 'konstrukcija', description: 'Mjere nosive konstrukcije (Konstrukcija objekata): debljinaZida i debljinaPloce, serklaz, temeljSirina, temeljVisina, temeljnaPloca u CENTIMETRIMA; unutarnjiZidovi = duljina unutarnjih nosivih zidova po etaži u metrima; celikKgM2 = masa čelika po m² etaže (hala 30–40, katna 50–90); zastita = cink (vruće cinčanje) ili boja (premaz); armatura = kg po m³ betona po elementu {temelj, podna, zid, serklaz, ploca, skelet}. null u polju vraća prijedlog programa; poPrijedlogu: true vraća sve mjere na prijedlog. Bez polja vraća trenutne mjere, količine i statiku. Vrstu konstrukcije mijenjaj alatom odaberi_izvedbu. Mijenja 3D prikaz i stavke temelja, zidova, ploča, čelika i armature.', inputSchema: { type: 'object', properties: { debljinaZida: { type: ['number', 'null'] }, unutarnjiZidovi: { type: ['number', 'null'] }, debljinaPloce: { type: ['number', 'null'] }, serklaz: { type: ['number', 'null'] }, temeljSirina: { type: ['number', 'null'] }, temeljVisina: { type: ['number', 'null'] }, temeljnaPloca: { type: ['number', 'null'] }, celikKgM2: { type: ['number', 'null'] }, zastita: { type: 'string', enum: ['cink', 'boja'] }, armatura: { type: 'object', properties: Object.fromEntries(Object.keys(MD.ARM_DEF).map((k) => [k, { type: ['number', 'null'] }])) }, poPrijedlogu: { type: 'boolean' } } },
+      execute: (a = {}) => { if (!ensureModel()) return { greska: '3D model još ne postoji: korisnik učitava nacrt ili zadaje dimenzije (alat model_3d).' };
+        const cm = (v) => (v === null ? null : v > 0 ? v / 100 : undefined), patch = {}, put = (k, v) => { if (v !== undefined) patch[k] = v; };
+        put('zid', cm(a.debljinaZida)); put('ploca', cm(a.debljinaPloce)); put('serk', cm(a.serklaz)); put('temB', cm(a.temeljSirina)); put('temH', cm(a.temeljVisina)); put('plD', cm(a.temeljnaPloca));
+        if (a.unutarnjiZidovi === null || a.unutarnjiZidovi >= 0) patch.unut = a.unutarnjiZidovi; if (a.celikKgM2 === null || a.celikKgM2 > 0) patch.kg = a.celikKgM2; if (a.zastita) patch.akz = a.zastita;
+        if (a.armatura && typeof a.armatura === 'object') patch.arm = Object.fromEntries(Object.entries(a.armatura).filter(([k]) => k in MD.ARM_DEF));
+        const b0 = undoStack.length; let K = a.poPrijedlogu ? setKon(null) : Object.keys(patch).length ? setKon(patch) : konD(); while (undoStack.length > b0) undoStack.pop();
+        if (!K) return { greska: 'Konstrukcija nije promijenjena.' };
+        if (a.poPrijedlogu || Object.keys(patch).length) aiLog.push(`⚙ konstrukcija: ${K.steel ? `čelik ${fq(K.kg)} kg/m²` : `zid ${fq(Math.round(K.t * 100))} cm, ploča ${fq(Math.round(K.d * 100))} cm`}`);
+        const st = MD.statika(P.model, P.build, konArg()), sm = konSum();
+        return { vrsta: MD.optOf('konstrukcija', P.build.konstrukcija).n, temelji: MD.optOf('temelji', P.build.temelji).n, debljinaZida_cm: Math.round(K.t * 100), unutarnjiZidovi_m: K.unut, unutarnjiZidoviProcjena: !K.unutSet, debljinaPloce_cm: Math.round(K.d * 100), prijedlogPloce_cm: Math.round(K.dS * 100), rasponPloce_m: r2(K.L), serklaz_cm: Math.round(K.s * 100), temelj_cm: [Math.round(K.temB * 100), Math.round(K.temH * 100)], temeljnaPloca_cm: Math.round(K.plD * 100), celik_kg_m2: K.steel ? K.kg : null, zastita: K.steel ? K.akz : null, armatura_kg_m3: K.arm, beton_m3: r2(sm.bet), armatura_kg: Math.round(sm.arm), zidovi_m2: r2(sm.zid), celik_kg: Math.round(sm.cel), statika: { ocjena: st.level, provjere: st.checks.map((c) => `${c.st}: ${c.n}: ${c.v} (${c.req})`) }, napomena: 'Mjere i količine su okvirne; konstrukciju dokazuje i ovjerava ovlašteni inženjer građevinarstva.' }; } },
     { name: 'odaberi_izvedbu', description: 'Izvedba objekta: temelji, konstrukcija, krov, fasada, stolarija. Pošalji samo polja koja mijenjaš; bez polja vraća trenutno stanje. Mijenja 3D model i pripadne stavke troškovnika (okvirne cijene, AI prijedlog). Vrijednosti: ' + [...MD.BUILD_KEYS, 'seizmika'].map((k) => k + ': ' + MD.OPT[k].opts.map((o) => o.id + ' (' + o.n + ')').join(' | ')).join('; ') + '. Vraća odabir, okvirni trošak stavki izvedbe i informativnu provjeru statike.', inputSchema: { type: 'object', properties: Object.fromEntries([...MD.BUILD_KEYS, 'seizmika'].map((k) => [k, { type: 'string' }])) },
       execute: (a = {}) => { if (!ensureModel()) return { greska: '3D model još ne postoji. Korisnik ga slaže gumbom „AI: složi 3D model iz nacrta” u kartici 3D prikaz ili alatom model_3d (tip + dimenzije).' }; const patch = {}; [...MD.BUILD_KEYS, 'seizmika'].forEach((k) => { if (a[k] != null && MD.OPT[k].opts.some((o) => o.id === a[k])) patch[k] = a[k]; });
         const before = undoStack.length, n = Object.keys(patch).length ? setBuild(patch) : 0; if (undoStack.length > before) undoStack.pop(); // poništavanje ide preko AI koraka
         if (Object.keys(patch).length) aiLog.push('⚙ izvedba: ' + Object.entries(patch).map(([k, v]) => MD.OPT[k].n + ' → ' + MD.optOf(k, v).n).join('; ') + (n ? ` (${n} stavki)` : ''));
         if (view === '3d') { renderSide3d(); renderStages3d(); }
-        const st = MD.statika(P.model, P.build);
+        const st = MD.statika(P.model, P.build, konArg());
         return { izvedba: Object.fromEntries([...MD.BUILD_KEYS, 'seizmika'].map((k) => [k, P.build[k] ? MD.optOf(k, P.build[k]).n : null])), stavke_izvedbe_eur_bez_pdv: Math.round(buildCost()), povezano_s_troskovnikom: !!P.buildLinked, statika: { ocjena: st.level, provjere: st.checks.map((c) => `${c.st}: ${c.n}: ${c.v} (${c.req})`) }, napomena: 'Provjera statike je informativna; konstrukciju dokazuje ovlašteni inženjer.' }; } },
     { name: 'tekst_ugovora', description: 'Vrati trenutni tekst ugovora (HTML).', inputSchema: { type: 'object', properties: {} }, execute: () => ({ html: (P.contract?.html || contractHtml()).slice(0, 12000) }) },
     { name: 'zamijeni_ugovor', description: 'Zamijeni tekst ugovora novim HTML-om (samo kad korisnik traži izmjenu ugovora). Koristi <h2>, <h4>, <p>, <table>.', inputSchema: { type: 'object', properties: { html: { type: 'string' } }, required: ['html'] },
@@ -2729,7 +2833,7 @@ async function onJsonFile(file) {
 // Kad program ne radi unutar claude.ai, a poslužitelj poznaje prijavljenog korisnika (/api/me), podaci se spremaju
 // po korisniku na poslužitelj. Sučelje je isto kao cap.db/cap.assets/cap.dl/cap.dict pa ostatak programa ne zna razliku.
 let WEB = null;
-const APP_V = '0.37'; // ista vrijednost kao APP_V u server/worker.js
+const APP_V = '0.38'; // ista vrijednost kao APP_V u server/worker.js
 // Otvorena kartica ne smije ostati na staroj inačici: kad poslužitelj javi noviju, program spremi rad i sam se osvježi.
 // Isto tako, ako je AI u međuvremenu uključen na poslužitelju, uključuje se i ovdje bez ponovne prijave.
 let webChecking = false;

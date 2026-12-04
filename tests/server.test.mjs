@@ -26,7 +26,7 @@ assert.equal((await call('/api/setup', { method: 'POST', body: { username: 'drug
 // 2. prijava administratora
 assert.equal((await login('emil', 'kriva')).status, 401);
 const A = (await login('EMIL', 'tajna-lozinka')).cookie; assert.ok(A && A.startsWith('bis_s='));
-t = await (await call('/api/me', { cookie: A })).json(); assert.equal(t.role, 'admin'); assert.equal(t.modes.length, 4);
+t = await (await call('/api/me', { cookie: A })).json(); assert.equal(t.role, 'admin'); assert.equal(t.modes.length, 5); assert.ok(t.modes.includes('konstr'));
 t = await call('/', { cookie: A, accept: 'text/html' }); assert.equal(t.status, 200); assert.match(await t.r.text(), /BIS program/);
 assert.equal((await call('/admin', { cookie: A, accept: 'text/html' })).status, 200);
 // 3. novi korisnik s jednom vrstom programa

@@ -286,6 +286,19 @@ table.recap tr.total td { font-weight: 700; border-bottom: 0; }
 .isk-dims input.bad { border-color: #d33; }
 .isk-dims i { font-style: normal; font-size: 12px; color: var(--muted); margin-left: 3px; }
 .isk-act { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+.kon-h { display: flex; align-items: baseline; gap: 8px; }
+.kon-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 8px 0 4px; }
+.kon-f { display: block; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; min-width: 0; }
+.kon-f > span { display: block; font-size: 11.5px; color: var(--muted); line-height: 1.25; }
+.kon-f input, .kon-f select { width: 100%; box-sizing: border-box; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; margin-top: 3px; font: 700 15px/1.2 inherit; font-variant-numeric: tabular-nums; }
+.kon-f select { font-size: 13px; font-weight: 600; }
+.kon-f input::placeholder { color: var(--muted); font-weight: 500; }
+.kon-f input[readonly] { opacity: .7; }
+.kon-f i { display: block; font-style: normal; font-size: 11px; color: var(--muted); margin-top: 2px; line-height: 1.25; }
+.kon-arm { margin: 6px 0; }
+.kon-arm summary { cursor: pointer; font-size: 13px; color: var(--ink); }
+.kon-sum { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+.kon-sum b { color: var(--ink); font-variant-numeric: tabular-nums; }
 .sk-wrap { position: fixed; inset: 0; z-index: 1000; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; }
 .sk-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .sk-hint { color: var(--muted); font-size: 13px; flex: 1 1 320px; }
@@ -312,7 +325,7 @@ table.recap tr.total td { font-weight: 700; border-bottom: 0; }
 .langsel { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--panel); color: var(--ink); font: inherit; font-size: 13px; }
 .modesel { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .modesel select { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--panel); color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 600; }
-body.mode-krov details.ogrp:not([data-g="objekt"]):not([data-g="krovOblik"]):not([data-g="pokrov"]), body.mode-zemlja details.ogrp:not([data-g="objekt"]):not([data-g="tlo"]):not([data-g="temelji"]), body.mode-stolarija details.ogrp:not([data-g="objekt"]):not([data-g="stolarija"]):not([data-g="staklo"]):not([data-g="klizna"]), body.mode-trade .stat, body.mode-trade .bsum { display: none; }
+body.mode-krov details.ogrp:not([data-g="objekt"]):not([data-g="krovOblik"]):not([data-g="pokrov"]), body.mode-zemlja details.ogrp:not([data-g="objekt"]):not([data-g="tlo"]):not([data-g="temelji"]), body.mode-stolarija details.ogrp:not([data-g="objekt"]):not([data-g="stolarija"]):not([data-g="staklo"]):not([data-g="klizna"]), body.mode-konstr details.ogrp:not([data-g="objekt"]):not([data-g="temelji"]):not([data-g="konstrukcija"]), body.mode-trade .stat, body.mode-trade .bsum { display: none; }
 body.mode-trade .topbar .seg, body.mode-trade #ugWrap > .note, body.mode-trade label[for="mf_projektant"], body.mode-trade label[for="mf_nadzor"], body.mode-trade label[for="mf_jamstvoIzvrsenje"], body.mode-trade label[for="mf_jamstvoNedostaci"], body.mode-trade label[for="mf_kaznaPromila"] { display: none; }
 .kp { max-width: 900px; margin: 0 auto 18px; }
 .kp h2 { margin: 0 0 4px; } .kp h3 { margin: 0 0 4px; }
@@ -448,7 +461,7 @@ td.pc .dot-ai, td.pc .dot-kat { position: absolute; left: 3px; top: 16px; margin
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><h1>BIS program</h1><small>v0.37</small></div>
+  <div class="brand"><h1>BIS program</h1><small>v0.38</small></div>
   <button class="proj-btn" id="projBtn" aria-haspopup="true"><span id="projName">Projekt</span> ▾</button>
   <div class="seg" role="group" aria-label="Uloga">
     <button id="roleP" aria-pressed="true">Projektant</button>

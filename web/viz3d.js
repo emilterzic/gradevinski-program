@@ -14,7 +14,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
 
-import { DEFAULT_COLORS, COLOR_PRESETS, demoModel, autoModel, edges, bbox, centroid, outward, offsetPoly, roofGeom, wallBreaks, openingsIn, normBuild, optOf, BUILD_KEYS, levelsOf, topOf } from './model.js';
+import { DEFAULT_COLORS, COLOR_PRESETS, demoModel, autoModel, edges, bbox, centroid, outward, offsetPoly, roofGeom, wallBreaks, openingsIn, normBuild, optOf, BUILD_KEYS, levelsOf, topOf, konDims } from './model.js';
 export { DEFAULT_COLORS, COLOR_PRESETS, demoModel, autoModel };
 
 /* ---------- proceduralne teksture (boja + reljef) ---------- */
@@ -356,7 +356,7 @@ export class Viz3D {
     const plaster = [T.render, 0.45, { rough: 0.94, ns: 1.0 }];
     const FAC = { eticsEps: plaster, eticsVuna: plaster, ventilirana: [T.panels, 1 / 2.4, { rough: 0.55, ns: 0.6 }], kamen: [T.stone, 1 / 1.6, { rough: 0.86, ns: 1.3 }], klinker: [T.brick, 1, { rough: 0.88, ns: 1.0 }], drvo: [T.wood, 1 / 1.2, { rough: 0.72, ns: 0.8 }] }[B.fasada] || plaster;
     const blk = [T.block, 0.6, { rough: 0.95, ns: 0.9 }];
-    const BLK = { puna: [T.brick, 1, { rough: 0.92, ns: 1.0 }], ab: [T.formwork, 1 / 2.5, { rough: 0.9, ns: 0.7, color: '#b9b6ae' }] }[B.konstrukcija] || blk;
+    const BLK = { puna: [T.brick, 1, { rough: 0.92, ns: 1.0 }], ab: [T.formwork, 1 / 2.5, { rough: 0.9, ns: 0.7, color: '#b9b6ae' }], kamen: [T.stone, 1 / 1.6, { rough: 0.86, ns: 1.3, color: '#e6dccb' }], betonblok: [T.block, 0.6, { rough: 0.95, ns: 0.9, color: '#a9a8a3' }] }[B.konstrukcija] || blk;
     const FR = { pvc: [0.38, 0.1], alu: [0.3, 0.65], drvo: [0.62, 0], drvoalu: [0.32, 0.55] }[B.stolarija] || [0.38, 0.1];
     const pk = optOf('pokrov', B.pokrov), dbl = THREE.DoubleSide;
     const cover = B.pokrov === 'sljunak' ? P(T.concrete, 1.6, { color: pk.boja, rough: 1, ns: 1.4 })
@@ -381,6 +381,9 @@ export class Viz3D {
       door: new THREE.MeshStandardMaterial({ color: C.stolarija, roughness: FR[0] + 0.04, metalness: Math.max(0.05, FR[1] * 0.6) }),
       metal: new THREE.MeshStandardMaterial({ color: C.limarija, roughness: 0.32, metalness: 0.7 }),
       steel: new THREE.MeshStandardMaterial({ color: '#a7adb3', roughness: 0.25, metalness: 0.9 }),
+      // nosiva čelična konstrukcija: vruće cinčana (mat sivo-srebrna) ili bojana (antracit)
+      galv: this.K?.akz === 'boja' ? new THREE.MeshStandardMaterial({ color: '#4f5964', roughness: 0.55, metalness: 0.35 }) : new THREE.MeshStandardMaterial({ color: '#b6bbbf', roughness: 0.42, metalness: 0.8 }),
+      bolt: new THREE.MeshStandardMaterial({ color: '#7d8287', roughness: 0.35, metalness: 0.85 }),
       concrete: P(T.concrete, 0.4, { color: '#a7a49c', rough: 0.95 }),
       soil: P(T.soil, 0.35, { rough: 1, ns: 1 }),
       grass: P(T.grass, 0.4, { color: C.teren || DEFAULT_COLORS.teren, rough: 1, ns: 0.8 }),
@@ -428,7 +431,9 @@ export class Viz3D {
 
   // model + odabrana izvedba (temelji, konstrukcija, oblik krova, pokrov, fasada, stolarija)
   build(model, build) {
-    this.model = model; this.B = normBuild(build); this.buildKey = BUILD_KEYS.map((k) => this.B[k]).join('|');
+    this.model = model; this.B = normBuild(build); this.buildKey = BUILD_KEYS.map((k) => this.B[k]).join('|') + JSON.stringify(this.kon || null);
+    // mjere konstrukcije (P.konstr, v0.38): debljine zida i ploča, temelji, čelik; bez njih stari prikaz
+    this.det = !!this.kon || ['betonblok', 'kamen', 'celik'].includes(this.B.konstrukcija); this.K = konDims(model, this.B, this.kon || {});
     this.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.userData && o.material.userData.pit) o.material.dispose(); });
     const shared = new Set(Object.values(this.tex).flatMap((p) => [p.map, p.nrm])); // osnovne teksture se dijele, ne brišu se
     (this.oldMats || []).forEach((mt) => { if (mt.map && !shared.has(mt.map)) mt.map.dispose(); if (mt.normalMap && !shared.has(mt.normalMap)) mt.normalMap.dispose(); mt.dispose(); });
@@ -462,16 +467,21 @@ export class Viz3D {
     else { E.forEach((e) => sym(strip(e, B.temelji === 'samci' ? 0.5 : 0.8, 0.05, 0.02, M.trench, 'iskop', 0, 0, 0))); if (B.temelji === 'samci') posts.forEach((p) => sym(padAt(p, 1.6, 0.06, 0.025, M.trench, 'iskop', 0, 0))); }
     [[b.x1 + 3.0, b.z0 - 1.8, 2.2], [b.x1 + 3.7, b.z0 + 1.0, 1.6]].forEach(([x, z, r]) => { const h = new THREE.Mesh(new THREE.SphereGeometry(r * (B.temelji === 'ploca' ? 1.25 : 1), 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), M.soil); h.scale.y = 0.45; h.position.set(x, 0, z); sym(this.add(h, 'iskop', 0, 0)); });
     // faza 1: temelji
-    if (B.temelji === 'ploca') flatPoly(offsetPoly(m, 0.3), 0.149, 0.3, M.concrete, 'temelji', 1, 1);
+    const K = this.K, det = this.det, steel = B.konstrukcija === 'celik', sd = det ? K.d : 0.2;
+    if (B.temelji === 'ploca') { const pd = det ? K.plD : 0.3; flatPoly(offsetPoly(m, 0.3), pd * 0.5, pd, M.concrete, 'temelji', 1, 1); }
     else if (B.temelji === 'samci') { posts.forEach((p) => padAt(p, 1.2, 0.4, 0.1, M.concrete, 'temelji', 1, 1)); E.forEach((e) => strip(e, 0.3, 0.3, 0.14, M.concrete, 'temelji', 1, 1, 0.2)); }
+    else if (det) E.forEach((e) => { strip(e, K.temB, K.temH, 0.12 - K.temH / 2 + 0.17, M.concrete, 'temelji', 1, 1, K.t / 2); if (!steel) strip(e, K.t, 0.5, 0.06, M.concrete, 'temelji', 1, 1, K.t / 2); });
     else E.forEach((e) => strip(e, 0.6, 0.35, 0.12, M.concrete, 'temelji', 1, 1, 0.2));
     slab(0.15, 0.15, M.concrete, 'temelji', 1, 9);
-    levelsOf(m).slice(1).forEach((y) => slab(y, 0.2, M.concrete, 'konstrukcija', 2, 3));
-    if (G.kind === 'flat') slab(m.eave, 0.2, M.concrete, 'konstrukcija', 2, 9); else slab(m.eave - 0.02, 0.2, M.concrete, 'konstrukcija', 2, 2);
+    // stropne ploče (uz čelik spregnuta ploča: beton na trapeznom limu)
+    const deck = (y, s0, s1, slabFn = slab) => { slabFn(y, sd, M.concrete, 'konstrukcija', s0, s1); if (steel) slabFn(y - sd, 0.015, M.galv, 'celik', s0, Math.min(s1, 3)); };
+    levelsOf(m).slice(1).forEach((y) => deck(y, 2, 3));
+    if (G.kind === 'flat') deck(m.eave, 2, 9); else deck(m.eave - 0.02, 2, 2);
     // zidovi (sa serklažima ili stupovima), krov, dimnjaci
     this.struct = new THREE.Group();
     E.forEach((e) => this.wall(m, e, posts.filter((p) => p.e === e)));
     if (this.struct.children.length) this.add(mergeMeshes(this.struct), 'konstrukcija', 2, 3);
+    if (steel) this.steelFrame(m, E, posts);
     const vols = m.vols || []; this.topVol = vols.length ? vols[vols.length - 1] : m;
     this.roof(m, flatPoly);
     // gornji dijelovi zgrade (uvučeni katovi): vlastiti obris, razine i krov, podignuti na svoju visinu
@@ -479,11 +489,13 @@ export class Viz3D {
       const grp = new THREE.Group(); grp.position.y = v.y0; this.root.add(grp); this.cur = grp;
       this.G = roofGeom(v); this.ops = openingsIn(v, this.G);
       const inV = offsetPoly(v, -0.02), EV = edges(v), pv = postsOf(EV);
-      levelsOf(v).forEach((y, i) => flatPoly(inV, y + (i ? 0 : 0.02), 0.2, M.concrete, 'konstrukcija', 2, i ? 3 : 9));
-      if (this.G.kind === 'flat') flatPoly(inV, v.eave, 0.2, M.concrete, 'konstrukcija', 2, 9); else flatPoly(inV, v.eave - 0.02, 0.2, M.concrete, 'konstrukcija', 2, 2);
+      const slabV = (y, t, mat, part, s0, s1) => flatPoly(inV, y, t, mat, part, s0, s1);
+      levelsOf(v).forEach((y, i) => deck(y + (i ? 0 : 0.02), 2, i ? 3 : 9, slabV));
+      if (this.G.kind === 'flat') deck(v.eave, 2, 9, slabV); else deck(v.eave - 0.02, 2, 2, slabV);
       this.struct = new THREE.Group();
       EV.forEach((e) => this.wall(v, e, pv.filter((p) => p.e === e)));
       if (this.struct.children.length) this.add(mergeMeshes(this.struct), 'konstrukcija', 2, 3);
+      if (steel) this.steelFrame(v, EV, pv);
       this.roof(v, flatPoly);
       (v.balconies || []).forEach((bk) => this.balconyAt(v, bk));
     });
@@ -575,6 +587,39 @@ export class Viz3D {
     const mg = mergeMeshes(g); mg.position.set(x, 0, z); this.add(mg, 'okolis', 5, 9);
   }
 
+  // čelični okvir (v0.38): stupovi HEA na stupnim mjestima, grede IPE uz obod na svakoj razini, X-spregovi u krajnjim poljima,
+  // podložne ploče sa sidrima i čeone ploče s vijcima. Profili su okvirni (prikaz); dimenzije daje statički proračun.
+  steelFrame(v, E, posts) {
+    const M = this.M, sg = new THREE.Group(), nFl = (this.model.vols || []).length ? 2 : v.floors, H = nFl > 2 ? 0.3 : nFl > 1 ? 0.24 : 0.2, Bf = H, tf = 0.012, tw = 0.008, inset = 0.16;
+    const sd = this.K.d, Hb = H + 0.06, bb = Hb * 0.5, levels = levelsOf(v).slice(1).concat([v.eave - 0.02]);
+    const mk = (w, h, d, mat, x, y, z, ry) => { const g = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); g.position.set(x, y, z); g.rotation.y = ry; sg.add(g); return g; };
+    // I-profil: dvije pojasnice + hrbat; dir = jedinični vektor osi profila u tlocrtu (stup: os okomita, pojasnice paralelne sa zidom)
+    const col = (x, z, ry, y0, y1) => { const h = y1 - y0, ym = (y0 + y1) / 2, c = Math.cos(ry), s = Math.sin(ry), off = (H - tf) / 2;
+      mk(Bf, h, tf, M.galv, x - s * off, ym, z - c * off, ry); mk(Bf, h, tf, M.galv, x + s * off, ym, z + c * off, ry); mk(tw, h, H - 2 * tf, M.galv, x, ym, z, ry);
+      mk(0.42, 0.025, 0.42, M.galv, x, y0 + 0.0125, z, ry); // podložna ploča
+      [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([a, b]) => { const g = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.06, 8), M.bolt); g.position.set(x + (a * c + b * s) * 0.16, y0 + 0.04, z + (-a * s + b * c) * 0.16); sg.add(g); }); };
+    const beamI = (ax, az, bx, bz, yTop) => { const L = Math.hypot(bx - ax, bz - az); if (L < 0.3) return; const ry = -Math.atan2(bz - az, bx - ax), xm = (ax + bx) / 2, zm = (az + bz) / 2, yc = yTop - Hb / 2;
+      mk(L, tf, bb, M.galv, xm, yTop - tf / 2, zm, ry); mk(L, tf, bb, M.galv, xm, yTop - Hb + tf / 2, zm, ry); mk(L, Hb - 2 * tf, tw, M.galv, xm, yc, zm, ry);
+      // čeone ploče s po 4 vijka na oba kraja
+      [[ax, az, 1], [bx, bz, -1]].forEach(([px, pz, sg2]) => { const ux = (bx - ax) / L, uz = (bz - az) / L, cx = px + ux * sg2 * (H / 2 + 0.01), cz = pz + uz * sg2 * (H / 2 + 0.01);
+        mk(0.02, Hb + 0.06, bb + 0.04, M.galv, cx, yc, cz, ry);
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([a, b]) => { const g = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.07, 8), M.bolt); g.rotation.z = Math.PI / 2; g.rotation.y = ry; g.position.set(cx + ux * sg2 * 0.02 - uz * a * bb * 0.32, yc + b * Hb * 0.36, cz + uz * sg2 * 0.02 + ux * a * bb * 0.32); sg.add(g); }); }); };
+    const rod = (a, b, r) => { const d = new THREE.Vector3().subVectors(b, a), L = d.length(); const g = new THREE.Mesh(new THREE.CylinderGeometry(r, r, L, 8), M.galv); g.position.copy(a).addScaledVector(d, 0.5); g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); sg.add(g); };
+    const P = (e, u) => { const [nx, nz] = outward(v, e); return [e.p[0] + e.dx * u - nx * inset, e.p[1] + e.dz * u - nz * inset]; };
+    posts.forEach((p) => { const [x, z] = P(p.e, p.u); col(x, z, -Math.atan2(p.e.dz, p.e.dx), 0.15, v.eave - 0.02 - sd); });
+    E.forEach((e) => {
+      const us = posts.filter((p) => p.e === e).map((p) => p.u).sort((a, b) => a - b).concat([e.L]);
+      levels.forEach((y) => { for (let i = 0; i < us.length - 1; i++) { const [ax, az] = P(e, us[i]), [bx, bz] = P(e, us[i + 1]); beamI(ax, az, bx, bz, y - sd); } });
+      // X-spregovi u prvom i zadnjem polju svakog zida (na svakoj etaži), uz čvorne limove
+      const bays = us.length > 3 ? [0, us.length - 2] : [0];
+      const ys = [0.15].concat(levels.map((y) => y - sd - Hb));
+      bays.forEach((i) => { const [ax, az] = P(e, us[i] + H / 2 + 0.02), [bx, bz] = P(e, us[i + 1] - H / 2 - 0.02);
+        for (let k = 0; k < ys.length - 1; k++) { const y0 = ys[k] + 0.05, y1 = ys[k + 1] - 0.05; if (y1 - y0 < 0.6) continue;
+          rod(new THREE.Vector3(ax, y0, az), new THREE.Vector3(bx, y1, bz), 0.012); rod(new THREE.Vector3(bx, y0, bz), new THREE.Vector3(ax, y1, az), 0.012);
+          [[ax, y0, az], [bx, y1, bz], [bx, y0, bz], [ax, y1, az]].forEach(([x, y, z]) => mk(0.16, 0.16, 0.012, M.galv, x, y, z, -Math.atan2(e.dz, e.dx))); } });
+    });
+    this.add(mergeMeshes(sg), 'celik', 2, 3);
+  }
   wall(m, e, posts) {
     const M = this.M, T = m.wallT, G = this.G, B = this.B;
     const us = wallBreaks(m, e, G), top = (u) => G.wallTop(e.p[0] + e.dx * u, e.p[1] + e.dz * u);
@@ -582,20 +627,22 @@ export class Viz3D {
     const shape = new THREE.Shape(pts);
     const ops = this.ops.filter((o) => o.e === e.i);
     ops.forEach((o) => { const h = new THREE.Path(); const x0 = o.u - o.w / 2, y0 = Math.max(o.s, 0.001); h.moveTo(x0, y0); h.lineTo(x0, y0 + o.h); h.lineTo(x0 + o.w, y0 + o.h); h.lineTo(x0 + o.w, y0); h.lineTo(x0, y0); shape.holes.push(h); });
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: T, bevelEnabled: false });
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: T, bevelEnabled: false }), Tb = this.det ? this.K.t : T, steel = B.konstrukcija === 'celik';
+    const geoB = Math.abs(Tb - T) > 0.005 ? new THREE.ExtrudeGeometry(shape, { depth: Tb, bevelEnabled: false }) : geo; // nosivi zid zadane debljine (fasada ostaje na vanjskoj mjeri)
     const [nx, nz] = outward(m, e);
     const place = (obj) => { const mtx = new THREE.Matrix4().makeBasis(new THREE.Vector3(e.dx, 0, e.dz), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-nx, 0, -nz)); obj.applyMatrix4(mtx); obj.position.add(new THREE.Vector3(e.p[0], 0, e.p[1])); return obj; };
-    this.add(place(new THREE.Mesh(geo, M.block)), 'zidovi', 2, 3);
+    this.add(place(new THREE.Mesh(geoB, M.block)), 'zidovi', steel ? 3 : 2, 3); // ispuna čeličnog okvira: vidi se tek s krovištem, u fazi konstrukcije samo čelik
     this.add(place(new THREE.Mesh(geo, M.fasada)), 'fasada', 4, 9);
     // dijelovi zida koji nisu prekinuti otvorima na zadanoj visini
     const freeSegs = (y0, y1) => { const cuts = ops.filter((o) => o.s < y1 && o.s + o.h > y0).map((o) => [o.u - o.w / 2, o.u + o.w / 2]).sort((a, c) => a[0] - c[0]); let a = 0; const segs = []; cuts.forEach(([c0, c1]) => { if (c0 > a) segs.push([a, c0]); a = Math.max(a, c1); }); if (a < e.L) segs.push([a, e.L]); return segs; };
     // AB serklaži (omeđeno ziđe) ili AB skelet: vidljivi u fazi konstrukcije, malo istaknuti iz zida
-    if (B.konstrukcija !== 'ab') {
-      const sk = B.konstrukcija === 'skelet', cw = sk ? 0.32 : optOf('konstrukcija', B.konstrukcija).t + 0.02, pr = sk ? 0.03 : 0.012, bh = sk ? 0.4 : 0.25, sg = new THREE.Group();
+    if (B.konstrukcija !== 'ab' && !steel) {
+      // cw = dubina serklaža (debljina zida), cf = širina na licu zida (zadani vertikalni serklaž s × t)
+      const sk = B.konstrukcija === 'skelet', cw = sk ? 0.32 : Tb + 0.02, cf = sk ? cw : this.det ? Math.min(cw, this.K.s + 0.02) : cw, pr = sk ? 0.03 : 0.012, bh = sk ? 0.4 : 0.25, sg = new THREE.Group();
       posts.forEach((p) => {
         let u = p.u;
-        if (u > 0) { const hit = ops.find((o) => Math.abs(u - o.u) < o.w / 2 + cw / 2 + 0.05); if (hit) u = hit.u - hit.w / 2 - cw / 2 - 0.08; if (u < cw * 1.5 || ops.some((o) => Math.abs(u - o.u) < o.w / 2 + cw / 2)) return; }
-        const hgt = top(u) - 0.02, g = new THREE.Mesh(new THREE.BoxGeometry(cw, hgt, cw), M.concrete); g.position.set(p.u === 0 ? cw / 2 - pr : u, hgt / 2, cw / 2 - pr); sg.add(g);
+        if (u > 0) { const hit = ops.find((o) => Math.abs(u - o.u) < o.w / 2 + cf / 2 + 0.05); if (hit) u = hit.u - hit.w / 2 - cf / 2 - 0.08; if (u < cf * 1.5 || ops.some((o) => Math.abs(u - o.u) < o.w / 2 + cf / 2)) return; }
+        const hgt = top(u) - 0.02, g = new THREE.Mesh(new THREE.BoxGeometry(cf, hgt, cw), M.concrete); g.position.set(p.u === 0 ? cf / 2 - pr : u, hgt / 2, cw / 2 - pr); sg.add(g);
       });
       const levels = levelsOf(m).slice(1); levels.push(m.eave - 0.03);
       levels.forEach((y) => freeSegs(y - bh, y).forEach(([s0, s1]) => { if (s1 - s0 < 0.1) return; const g = new THREE.Mesh(new THREE.BoxGeometry(s1 - s0, bh, 0.05), M.concrete); g.position.set((s0 + s1) / 2, y - bh / 2, 0.025 - pr); sg.add(g); }));

@@ -58,7 +58,7 @@ export const ADMIN_HTML = page('BIS program – korisnici', `<div class="wide">
 <div><label for="nm">Vrijedi (mjeseci od danas)</label><input id="nm" type="number" min="0" max="36" value="1"></div>
 <div><label>Vrste programa</label><div class="chk" id="nmodes"></div></div>
 <div><label>&nbsp;</label><button class="p" type="submit" id="nb">Dodaj korisnika</button></div></form></div>`,
-`const M={gradnja:'Cijela gradnja',krov:'Krovopokrivači',zemlja:'Zemljani radovi',stolarija:'Građevinska stolarija'};let T='';
+`const M={gradnja:'Cijela gradnja',krov:'Krovopokrivači',zemlja:'Zemljani radovi',konstr:'Konstrukcija objekata',stolarija:'Građevinska stolarija'};let T='';
 const esc=(s)=>String(s==null?'':s).replace(/[&<>"]/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const dat=(d)=>d?d.split('-').reverse().join('. ')+'.':'bez roka';
 $('#nmodes').innerHTML=Object.keys(M).map((k)=>'<label><input type="checkbox" value="'+k+'"'+(k==='gradnja'?' checked':'')+'>'+M[k]+'</label>').join('');

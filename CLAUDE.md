@@ -198,3 +198,15 @@
   cijena po m³ se upisuje po kategoriji za projekt (`P.iskop.cij {id: €/m³}`, `MD.normCij`, `MD.tloCijena(id, isk)`; stavka tada nosi
   `src: 'rucno'`, ↺ vraća okvirnu), „+” dodaje kategoriju kao dio jame (`P.iskop.tla`). Cijena stavke `iskop` upisana u ponudi vraća se
   u `cij` (`tloSync`). Kamen i stijena VI.–VII. = 3 × zemlja III. (25,5 €/m³). Alat `iskop`: `cijenaTla`.
+- Konstrukcija objekata (v0.38): vrsta programa `konstr` (skupine g03, g04 i nova g15 Čelične konstrukcije; utori temelji, zid,
+  ploce, celik, arm). Mjere nosive konstrukcije su `P.konstr` {zid, unut, ploca, serk, temB, temH, plD (m), kg (kg/m² etaže),
+  akz cink|boja, arm {temelj, podna, zid, serklaz, ploca, skelet} kg/m³}; mijenjaju se samo preko `setKon(patch | null)`;
+  polje koje nije zadano = prijedlog programa (`MD.konDims`: raspon ploče do 6 m, ploča L/30 najmanje 16 cm, temelj zid + 20 cm,
+  čelik 35/55/70 kg/m², unutarnji zidovi 40 % opsega kao procjena). `P.konstr` nastaje pri ulasku u vrstu `konstr`; bez njega
+  `buildItems` i `statika` računaju kao prije (tipske mjere). `buildItems(m, b, isk, kon)` uz mjere daje i nadtemeljne zidove,
+  unutarnje nosive zidove (`zidUnut`) i polje `arm` (kg/m³) na betonskim stavkama; `syncArmatura` zbraja armaturu po elementu.
+  Nove opcije konstrukcije: `betonblok`, `kamen` (45 cm), `celik` (stavke celik, akz, montaza, sidra po kg/kom; spregnuta ploča
+  po m²). Cijena zida po m² raste s debljinom. 3D: `V.kon` prije `V.build` (`v3dBuild`), `steelFrame()` crta okvir (dio `celik`).
+  Statika: kamen najmanje 35 cm i vitkost ≤ 9 (HRN EN 1998-1, tab. 9.2), čelik (masa, spojevi EN 1993-1-8 i EN 1090-2, AKZ,
+  požar), ploča L/d, trakasti temelj. Alat asistenta `konstrukcija` (cm, m, kg). Vrijednosti statike u sučelju idu u `<bdi>`
+  (prevoditelj ekrana treba zaseban tekstni čvor). Test: `node tests/konstr.test.mjs` (pokrenuti prije objave uz ostale).
