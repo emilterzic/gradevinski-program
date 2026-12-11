@@ -12,10 +12,33 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { SSAARenderPass } from 'three/addons/postprocessing/SSAARenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
 
 import { DEFAULT_COLORS, COLOR_PRESETS, demoModel, autoModel, edges, bbox, centroid, outward, offsetPoly, roofGeom, wallBreaks, openingsIn, normBuild, optOf, BUILD_KEYS, levelsOf, topOf, konDims } from './model.js';
 export { DEFAULT_COLORS, COLOR_PRESETS, demoModel, autoModel };
+
+/* ---------- kvaliteta prikaza (v0.39) ---------- */
+// Razine: brza (slabija računala, softversko crtanje), srednja (integrirana grafika, tableti), visoka (zasebna grafička kartica).
+// 'auto' bira po grafičkoj kartici, a ako računalo dok se model okreće ne stiže ni u najmanjoj rezoluciji, spusti se razinu niže.
+export const Q3D = { brza: { pr: 1, shadow: 2048, ao: 8, msaa: 2 }, srednja: { pr: 1.5, shadow: 4096, ao: 12, msaa: 4 }, visoka: { pr: 2, shadow: 4096, ao: 16, msaa: 4 } };
+function gpuTier(r) {
+  try {
+    const gl = r.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'), s = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+    if (/swiftshader|llvmpipe|softpipe|basic render/i.test(s)) return 'brza';
+    if (/intel|uhd|iris|mali|adreno|powervr|apple gpu|videocore/i.test(s) || matchMedia('(pointer: coarse)').matches) return 'srednja';
+    return s ? 'visoka' : 'srednja';
+  } catch { return 'srednja'; }
+}
+// završna obrada slike (u sRGB, nakon tonskog mapiranja): blago jači kontrast i zasićenje, tiha vinjeta – „fotografski” dojam
+const GradeShader = {
+  uniforms: { tDiffuse: { value: null }, vig: { value: 0.2 }, sat: { value: 1.07 }, con: { value: 1.05 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float vig, sat, con; varying vec2 vUv;
+    void main(){ vec4 t = texture2D(tDiffuse, vUv); vec3 c = t.rgb; float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(l), c, sat); c = clamp((c - 0.5) * con + 0.5, 0.0, 1.0);
+      vec2 d = vUv - 0.5; c *= 1.0 - vig * dot(d, d) * 1.6; gl_FragColor = vec4(c, t.a); }`,
+};
 
 /* ---------- proceduralne teksture (boja + reljef) ---------- */
 let seed = 7; const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -222,7 +245,9 @@ export class Viz3D {
   constructor(host, api, textures) {
     this.host = host; this.api = api; this.stage = 5; this.parts = []; this.needFull = true; this.needFast = false; this.refined = true; this.lastMove = 0; this.level = 0; this.ema = 16; this.nFrames = 0; this.prevT = 0;
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    this.pr = Math.min(window.devicePixelRatio || 1, 2);
+    this.gpu = gpuTier(r); let q = 'auto'; try { q = localStorage.getItem('gp.q3d') || 'auto'; } catch {}
+    this.qName = Q3D[q] ? q : 'auto'; this.Q = Q3D[this.qName === 'auto' ? this.gpu : this.qName]; this.qAuto = this.qName === 'auto' ? this.gpu : null;
+    this.pr = Math.min(window.devicePixelRatio || 1, this.Q.pr);
     r.setPixelRatio(this.pr);
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.85; r.outputColorSpace = THREE.SRGBColorSpace;
@@ -268,12 +293,29 @@ export class Viz3D {
     const prev = this.prevT; this.prevT = t;
     if (!prev || t <= prev) return; // prva sličica nakon mirovanja se ne mjeri
     this.ema = this.ema * 0.85 + Math.min(t - prev, 250) * 0.15; this.nFrames++;
-    if (this.nFrames > 14 && this.ema > 29 && this.level < 2) { this.level++; this.nFrames = 0; this.ema = 16; this.setupFast(); }
+    if (this.nFrames > 14 && this.ema > 29) {
+      if (this.level < 2) { this.level++; this.nFrames = 0; this.ema = 16; this.setupFast(); }
+      else if (this.qAuto && this.qAuto !== 'brza') { this.qAuto = this.qAuto === 'visoka' ? 'srednja' : 'brza'; this.applyQuality(Q3D[this.qAuto]); }
+    }
+  }
+  // izbor korisnika (Prikaz → Kvaliteta 3D): 'auto' | 'visoka' | 'srednja' | 'brza'; spremljeno u pregledniku
+  setQuality(name) {
+    this.qName = Q3D[name] ? name : 'auto'; try { localStorage.setItem('gp.q3d', this.qName); } catch {}
+    this.qAuto = this.qName === 'auto' ? this.gpu : null; this.applyQuality(Q3D[this.qAuto || this.qName]);
+  }
+  get quality() { return { izbor: this.qName, razina: this.qAuto || this.qName, gpu: this.gpu }; }
+  applyQuality(Q) {
+    this.Q = Q; this.level = 0; this.nFrames = 0; this.ema = 16;
+    this.pr = Math.min(window.devicePixelRatio || 1, Q.pr); this.renderer.setPixelRatio(this.pr);
+    const sh = this.sunLight.shadow; if (sh.mapSize.x !== Q.shadow) { sh.mapSize.set(Q.shadow, Q.shadow); if (sh.map) { sh.map.dispose(); sh.map = null; } }
+    [this.composer, this.fast].forEach((c) => { if (c) { c.renderTarget1.dispose(); c.renderTarget2.dispose(); } });
+    [this.aoFull, this.aoHalf, this.fastAo].forEach((a) => a?.dispose?.());
+    this.setupComposer(); this.setupFast(); this.forceResize = true; this.resize(); this.invalidateShadows();
   }
   aoPass(w, h, half) {
     const ao = new GTAOPass(this.scene, this.camera, w, h);
-    ao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: 16, distanceFallOff: 1.0 });
-    ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: half ? 4 : 6, rings: 2, samples: 16 });
+    ao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: half ? Math.min(8, this.Q.ao) : this.Q.ao, distanceFallOff: 1.0 });
+    ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: half ? 4 : 6, rings: 2, samples: this.Q.ao >= 12 ? 16 : 8 });
     ao.blendIntensity = 0.9;
     if (half) { const full = ao.setSize.bind(ao); ao.setSize = (a, b) => full(Math.max(1, Math.ceil(a / 2)), Math.max(1, Math.ceil(b / 2))); }
     return ao;
@@ -281,13 +323,13 @@ export class Viz3D {
   setupFast() {
     const w = this.host.clientWidth || 800, h = this.host.clientHeight || 500, k = this.pr * [1, 0.75, 0.6][this.level];
     if (this.fast) { this.fast.renderTarget1.dispose(); this.fast.renderTarget2.dispose(); this.fastAo.dispose?.(); }
-    const c = this.fast = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(Math.ceil(w * k), Math.ceil(h * k), { type: THREE.HalfFloatType, samples: 4 }));
+    const c = this.fast = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(Math.ceil(w * k), Math.ceil(h * k), { type: THREE.HalfFloatType, samples: this.Q.msaa }));
     c.setPixelRatio(k); c.setSize(w, h);
     c.addPass(new RenderPass(this.scene, this.camera));
-    this.fastAo = this.aoPass(w, h, true); c.addPass(this.fastAo); c.addPass(new OutputPass());
+    this.fastAo = this.aoPass(w, h, true); c.addPass(this.fastAo); c.addPass(new OutputPass()); c.addPass(new ShaderPass(GradeShader));
   }
   dispose() { this.running = false; this.ro.disconnect(); this.renderer.dispose(); this.renderer.domElement.remove(); }
-  syncDpr() { const pr = Math.min(window.devicePixelRatio || 1, 2); if (pr === this.pr) return; this.pr = pr; this.renderer.setPixelRatio(pr); this.composer.setPixelRatio(pr); if (this.fast) this.setupFast(); this.forceResize = true; this.resize(); }
+  syncDpr() { const pr = Math.min(window.devicePixelRatio || 1, this.Q.pr); if (pr === this.pr) return; this.pr = pr; this.renderer.setPixelRatio(pr); this.composer.setPixelRatio(pr); if (this.fast) this.setupFast(); this.forceResize = true; this.resize(); }
   invalidateShadows() { this.sunLight.shadow.needsUpdate = true; this.needFull = true; }
 
   // nebo: kontrolirani gradijent (zenit → horizont) + sunčev disk; isti se koristi za odsjaje (PMREM)
@@ -297,8 +339,15 @@ export class Viz3D {
       uniforms: { zen: { value: new THREE.Color('#4f82c4') }, mid: { value: new THREE.Color('#9fc0e2') }, hor: { value: new THREE.Color('#e7edf0') }, gnd: { value: new THREE.Color('#7d8a68') }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunK: { value: withSun ? 1 : 0 } },
       vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }',
       fragmentShader: `uniform vec3 zen, mid, hor, gnd, sunDir; uniform float sunK; varying vec3 vD;
-        void main(){ float y = vD.y; vec3 c = y > 0.0 ? mix(hor, mid, smoothstep(0.0, 0.22, y)) : mix(hor, gnd, smoothstep(0.0, 0.08, -y));
+        float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y); }
+        float fb(vec2 p){ float a = 0.0, w = 0.5; for (int i = 0; i < 5; i++) { a += w * vn(p); p = p * 2.03 + vec2(17.1, 9.3); w *= 0.5; } return a; }
+        void main(){ vec3 n = normalize(vD); float y = n.y; vec3 c = y > 0.0 ? mix(hor, mid, smoothstep(0.0, 0.22, y)) : mix(hor, gnd, smoothstep(0.0, 0.08, -y));
           c = y > 0.22 ? mix(mid, zen, smoothstep(0.22, 0.85, y)) : c;
+          // mekani kumulusi: šum projiciran na „strop” neba, rjeđi prema zenitu i iščezavaju prema obzoru; strana prema suncu svjetlija
+          if (y > 0.0) { vec2 uv = n.xz / (y + 0.12) * 0.8; float d = fb(uv + vec2(3.7, 1.3)); float cov = smoothstep(0.53, 0.68, d) * smoothstep(0.02, 0.16, y) * (1.0 - 0.45 * smoothstep(0.5, 0.95, y));
+            float lit = 0.5 + 0.5 * max(dot(n, normalize(sunDir)), 0.0); vec3 cc = mix(vec3(0.78, 0.82, 0.88), vec3(1.0, 0.985, 0.96), clamp(smoothstep(0.5, 0.85, d) * 0.6 + lit * 0.4, 0.0, 1.0));
+            c = mix(c, cc, cov * 0.88); }
           float sd = max(dot(normalize(vD), normalize(sunDir)), 0.0);
           c += sunK * (vec3(1.0, 0.93, 0.8) * pow(sd, 900.0) * 18.0 + vec3(1.0, 0.9, 0.75) * pow(sd, 12.0) * 0.25);
           gl_FragColor = vec4(c, 1.0); }`,
@@ -313,7 +362,7 @@ export class Viz3D {
   lights() {
     this.hemi = new THREE.HemisphereLight('#dfeaff', '#5d5140', 0.5); this.scene.add(this.hemi);
     const sun = this.sunLight = new THREE.DirectionalLight('#ffeed6', 2.7);
-    sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096);
+    sun.castShadow = true; sun.shadow.mapSize.set(this.Q.shadow, this.Q.shadow);
     const sc = sun.shadow.camera; sc.left = -20; sc.right = 20; sc.top = 20; sc.bottom = -20; sc.near = 1; sc.far = 120;
     sun.shadow.bias = -0.00025; sun.shadow.normalBias = 0.025; sun.shadow.radius = 2.5; sun.shadow.autoUpdate = false; sun.shadow.needsUpdate = true;
     this.scene.add(sun); this.scene.add(sun.target);
@@ -333,12 +382,12 @@ export class Viz3D {
   }
   setupComposer() {
     const r = this.renderer, w = this.host.clientWidth || 800, h = this.host.clientHeight || 500;
-    const rt = new THREE.WebGLRenderTarget(w * this.pr, h * this.pr, { type: THREE.HalfFloatType, samples: 4 });
+    const rt = new THREE.WebGLRenderTarget(w * this.pr, h * this.pr, { type: THREE.HalfFloatType, samples: this.Q.msaa });
     const c = this.composer = new EffectComposer(r, rt);
     c.setPixelRatio(this.pr); c.setSize(w, h);
     c.addPass(new RenderPass(this.scene, this.camera));
     this.aoFull = this.aoPass(w, h, false); this.aoHalf = this.aoPass(w, h, true); this.aoHalf.enabled = false;
-    c.addPass(this.aoFull); c.addPass(this.aoHalf); c.addPass(new OutputPass());
+    c.addPass(this.aoFull); c.addPass(this.aoHalf); c.addPass(new OutputPass()); c.addPass(new ShaderPass(GradeShader));
   }
   resize() {
     const w = this.host.clientWidth, h = this.host.clientHeight;
@@ -884,7 +933,7 @@ export class Viz3D {
     const c2 = new EffectComposer(r, rt); c2.setPixelRatio(1); c2.setSize(w, h);
     const ss = new SSAARenderPass(this.scene, cam); ss.sampleLevel = 3; ss.unbiased = true; c2.addPass(ss);
     const ao = new GTAOPass(this.scene, cam, w, h); ao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: 24, distanceFallOff: 1.0 }); ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 8, rings: 2, samples: 16 }); ao.blendIntensity = 0.9; c2.addPass(ao);
-    c2.addPass(new OutputPass());
+    c2.addPass(new OutputPass()); c2.addPass(new ShaderPass(GradeShader));
     c2.render();
     const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(r.domElement, 0, 0, w, h);
     c2.dispose?.(); rt.dispose(); ao.dispose?.(); ss.dispose?.();

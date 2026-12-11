@@ -1729,7 +1729,17 @@ export const D = {
 "− šljunak izvan tlocrta": "− gravel outside the footprint",
 "⛏ iskop uklonjen": "⛏ excavation removed",
 "✎ podaci projekta:": "✎ project details:",
-"✎ Skiciraj iskop": "✎ Sketch the excavation"
+"✎ Skiciraj iskop": "✎ Sketch the excavation",
+"Kvaliteta 3D": "3D quality",
+"Automatski (prema računalu)": "Automatic (based on the computer)",
+"Visoka (zasebna grafička kartica)": "High (dedicated graphics card)",
+"Srednja": "Medium",
+"Brza (slabija računala)": "Fast (less powerful computers)",
+"visoka": "high",
+"srednja": "medium",
+"brza": "fast",
+"Trenutno: {}. Ako se model trza pri okretanju, program sam smanji kvalitetu.": "Currently: {}. If the model stutters while rotating, the program lowers the quality by itself.",
+"Trenutno: {}.": "Currently: {}.",
 };
 // Patterns for texts with inserted words: [regular expression on the Croatian text, 'English with $1, $2' or (match, t) => text].
 export const P = [

@@ -2406,6 +2406,9 @@ function prikazHtml() {
     <select id="v3dRes" class="btn"><option value="2560x1440" selected>2560 × 1440 (QHD)</option><option value="3200x1800">3200 × 1800 (najoštrije)</option><option value="1920x1080">1920 × 1080 (Full HD)</option></select>
     <button class="btn primary" id="v3dShot">Spremi trenutni pogled (PNG)</button>
     <button class="btn" id="v3dAll" title="Sprema sva pročelja i perspektivu, sliku po sliku">Spremi sve poglede</button></div>
+  <div class="box"><h3>Kvaliteta 3D</h3>
+    <select id="v3dQ" class="btn"><option value="auto">Automatski (prema računalu)</option><option value="visoka">Visoka (zasebna grafička kartica)</option><option value="srednja">Srednja</option><option value="brza">Brza (slabija računala)</option></select>
+    <p class="note" id="v3dQn">${esc(qNote())}</p></div>
   <div><h3>Boje</h3><div class="viewgrid" style="margin:6px 0 8px">${MD.COLOR_PRESETS.map((p, i) => `<button class="btn small" data-pre="${i}" title="${esc(p.n)}">${esc(p.n.split(' (')[0])}</button>`).join('')}</div>
     <div class="swatches">${COLOR_LBL.map(([k, l]) => `<label for="c_${k}"><input type="color" id="c_${k}" data-col="${k}" value="${esc(C[k] || MD.DEFAULT_COLORS[k])}">${l}</label>`).join('')}</div></div>
   <p class="note">Vrstu objekta i dimenzije mijenjaš u kartici Izvedba i cijene → Objekt i dimenzije.</p>`;
@@ -2435,8 +2438,15 @@ function renderSide3d() {
   $$('[data-vw]').forEach((b) => b.onclick = () => V.view(isNaN(+b.dataset.vw) ? b.dataset.vw : +b.dataset.vw));
   $$('[data-pre]').forEach((b) => b.onclick = () => { V.setColors(MD.COLOR_PRESETS[b.dataset.pre].c); touch(false); renderSide3d(); });
   $$('[data-col]').forEach((inp) => inp.oninput = () => { clearTimeout(inp._t); inp._t = setTimeout(() => { V.setColors({ [inp.dataset.col]: inp.value }); touch(false); }, 30); });
+  const qs = $('#v3dQ'); if (qs && V?.quality) { qs.value = V.quality.izbor; qs.onchange = () => { V.setQuality(qs.value); $('#v3dQn').textContent = qNote(); }; }
   $('#v3dShot').onclick = () => shot3d(null);
   $('#v3dAll').onclick = () => shotAll3d();
+}
+// razina kvalitete 3D prikaza (v0.39): automatski po grafičkoj kartici; ako se model trza, program sam spusti razinu
+function qNote() {
+  const q = V?.quality; if (!q) return '';
+  const N = { visoka: 'visoka', srednja: 'srednja', brza: 'brza' };
+  return q.izbor === 'auto' ? TX`Trenutno: ${tx(N[q.razina])}. Ako se model trza pri okretanju, program sam smanji kvalitetu.` : TX`Trenutno: ${tx(N[q.razina])}.`;
 }
 function undoLast() {
   const s0 = undoStack.pop(); if (!s0) return;
@@ -2833,7 +2843,7 @@ async function onJsonFile(file) {
 // Kad program ne radi unutar claude.ai, a poslužitelj poznaje prijavljenog korisnika (/api/me), podaci se spremaju
 // po korisniku na poslužitelj. Sučelje je isto kao cap.db/cap.assets/cap.dl/cap.dict pa ostatak programa ne zna razliku.
 let WEB = null;
-const APP_V = '0.38'; // ista vrijednost kao APP_V u server/worker.js
+const APP_V = '0.39'; // ista vrijednost kao APP_V u server/worker.js
 // Otvorena kartica ne smije ostati na staroj inačici: kad poslužitelj javi noviju, program spremi rad i sam se osvježi.
 // Isto tako, ako je AI u međuvremenu uključen na poslužitelju, uključuje se i ovdje bez ponovne prijave.
 let webChecking = false;

@@ -210,3 +210,9 @@
   Statika: kamen najmanje 35 cm i vitkost ≤ 9 (HRN EN 1998-1, tab. 9.2), čelik (masa, spojevi EN 1993-1-8 i EN 1090-2, AKZ,
   požar), ploča L/d, trakasti temelj. Alat asistenta `konstrukcija` (cm, m, kg). Vrijednosti statike u sučelju idu u `<bdi>`
   (prevoditelj ekrana treba zaseban tekstni čvor). Test: `node tests/konstr.test.mjs` (pokrenuti prije objave uz ostale).
+- Kvaliteta 3D (v0.39): razine `Q3D` u `viz3d.js` {brza, srednja, visoka} = {pr (najveći omjer piksela), shadow (veličina mape sjena),
+  ao (uzorci GTAO), msaa}. `gpuTier()` bira po grafičkoj kartici (softversko crtanje → brza, integrirana/mobilna → srednja,
+  zasebna → visoka); izbor korisnika u Prikaz → Kvaliteta 3D (`V.setQuality`, `gp.q3d`, 'auto' zadano). U 'auto' `pace()` nakon
+  najniže rezolucije brze slike spušta razinu (`applyQuality`) da se model ne trza. Završna obrada `GradeShader` (kontrast, zasićenje,
+  vinjeta) ide iza `OutputPass` u svim composerima, i u slikama visoke rezolucije. Nebo ima meke oblake (šum u shaderu; isti
+  shader daje i odsjaje u staklu preko PMREM-a).
