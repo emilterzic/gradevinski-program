@@ -32,13 +32,36 @@ function gpuTier(r) {
 }
 // završna obrada slike (u sRGB, nakon tonskog mapiranja): blago jači kontrast i zasićenje, tiha vinjeta – „fotografski” dojam
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, vig: { value: 0.2 }, sat: { value: 1.07 }, con: { value: 1.05 } },
+  uniforms: { tDiffuse: { value: null }, px: { value: new THREE.Vector2(1 / 1024, 1 / 1024) }, sharp: { value: 0.32 }, vig: { value: 0.1 }, sat: { value: 1.06 }, con: { value: 1.05 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float vig, sat, con; varying vec2 vUv;
-    void main(){ vec4 t = texture2D(tDiffuse, vUv); vec3 c = t.rgb; float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 px; uniform float sharp, vig, sat, con; varying vec2 vUv;
+    void main(){ vec4 t = texture2D(tDiffuse, vUv); vec3 c = t.rgb;
+      // izoštravanje: razlika prema prosjeku četiri susjeda, ograničena da rubovi ne dobiju svijetli obrub
+      vec3 n = (texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb + texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb + texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb + texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb) * 0.25;
+      c += clamp((c - n) * sharp * 2.0, -0.06, 0.06);
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c = mix(vec3(l), c, sat); c = clamp((c - 0.5) * con + 0.5, 0.0, 1.0);
       vec2 d = vUv - 0.5; c *= 1.0 - vig * dot(d, d) * 1.6; gl_FragColor = vec4(c, t.a); }`,
 };
+// završni prolaz; veličina piksela ciljne slike (za izoštravanje) prati promjenu veličine
+function gradePass() { const g = new ShaderPass(GradeShader); g.setSize = (w, h) => g.uniforms.px.value.set(1 / Math.max(1, w), 1 / Math.max(1, h)); return g; }
+// boja materijala ovisna o položaju u svijetu (patina žbuke, nijanse crijepa, mrlje travnjaka): glsl mijenja diffuseColor.rgb,
+// vWp = položaj u svijetu (m), vn() = meki šum 0–1. key razlikuje programe (isti izvor funkcije, drugi glsl).
+function worldTint(mat, key, glsl) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWp = (modelMatrix * vec4(transformed,1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;\nfloat hh(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\nfloat vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hh(i),hh(i+vec2(1,0)),f.x),mix(hh(i+vec2(0,1)),hh(i+vec2(1,1)),f.x),f.y);}')
+      .replace('#include <map_fragment>', '#include <map_fragment>\n' + glsl);
+  };
+  mat.customProgramCacheKey = () => 'wt-' + key;
+  return mat;
+}
+// UV kutije u metrima (tekstura se ne rasteže po duljini zida)
+function boxM(w, h, d) {
+  const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv, S = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+  for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * S[f][0], uv.getY(i) * S[f][1]); }
+  return g;
+}
 
 /* ---------- proceduralne teksture (boja + reljef) ---------- */
 let seed = 7; const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -79,15 +102,15 @@ async function makeTextures() {
     for (let y = 0; y < s; y += 2) for (let x = 0; x < s; x += 8) { const v = fbm(x / 160, y / 160, 3); c.fillStyle = `rgba(${v > 0 ? 255 : 0},${v > 0 ? 255 : 0},${v > 0 ? 255 : 0},${Math.abs(v) * 0.04})`; c.fillRect(x, y, 8, 2); }
   }, 3.5);
   await breathe();
-  // podnožje: kamene ploče
+  // podnožje: mozaična žbuka (kulirplast) – sitna zrna kamena u vezivu
   T.plinth = texPair(1024, (c, h, s) => {
-    grain(c, h, s, '#e2e0dc', 0.12, 60000, 0.6);
-    const rows = 2, cols = 4;
-    for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) { const x = k * s / cols + (r % 2 ? s / cols / 2 : 0), y = r * s / rows; const g = 205 + rand() * 30; c.fillStyle = `rgba(${g},${g - 2},${g - 6},.35)`; c.fillRect(x + 4, y + 4, s / cols - 8, s / rows - 8); }
-    c.strokeStyle = 'rgba(40,40,40,.55)'; h.strokeStyle = '#000'; c.lineWidth = h.lineWidth = 5;
-    for (let r = 0; r <= rows; r++) { c.beginPath(); c.moveTo(0, r * s / rows); c.lineTo(s, r * s / rows); c.stroke(); h.beginPath(); h.moveTo(0, r * s / rows); h.lineTo(s, r * s / rows); h.stroke(); }
-    for (let r = 0; r < rows; r++) for (let k = 0; k <= cols; k++) { const x = k * s / cols + (r % 2 ? s / cols / 2 : 0); [c, h].forEach((g) => { g.beginPath(); g.moveTo(x % s, r * s / rows); g.lineTo(x % s, (r + 1) * s / rows); g.stroke(); }); }
-  }, 4);
+    c.fillStyle = '#d9d6d0'; c.fillRect(0, 0, s, s); h.fillStyle = '#707070'; h.fillRect(0, 0, s, s);
+    for (let i = 0; i < 150000; i++) {
+      const x = rand() * s, y = rand() * s, r = 1.1 + rand() * 1.9, g = 150 + rand() * 105, w = (rand() - 0.5) * 22;
+      c.fillStyle = `rgb(${Math.min(255, g + w)},${Math.min(255, g)},${Math.min(255, g - w)})`; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+      const v = Math.round(120 + rand() * 135); h.fillStyle = `rgb(${v},${v},${v})`; h.beginPath(); h.arc(x, y, r, 0, 7); h.fill();
+    }
+  }, 2.2);
   await breathe();
   // glineni utoreni crijep: redovi s preklopom, valovit profil, varijacija boje po crijepu
   T.tiles = texPair(1024, (c, h, s) => {
@@ -326,7 +349,7 @@ export class Viz3D {
     const c = this.fast = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(Math.ceil(w * k), Math.ceil(h * k), { type: THREE.HalfFloatType, samples: this.Q.msaa }));
     c.setPixelRatio(k); c.setSize(w, h);
     c.addPass(new RenderPass(this.scene, this.camera));
-    this.fastAo = this.aoPass(w, h, true); c.addPass(this.fastAo); c.addPass(new OutputPass()); c.addPass(new ShaderPass(GradeShader));
+    this.fastAo = this.aoPass(w, h, true); c.addPass(this.fastAo); c.addPass(new OutputPass()); c.addPass(gradePass()); c.setSize(w, h);
   }
   dispose() { this.running = false; this.ro.disconnect(); this.renderer.dispose(); this.renderer.domElement.remove(); }
   syncDpr() { const pr = Math.min(window.devicePixelRatio || 1, this.Q.pr); if (pr === this.pr) return; this.pr = pr; this.renderer.setPixelRatio(pr); this.composer.setPixelRatio(pr); if (this.fast) this.setupFast(); this.forceResize = true; this.resize(); }
@@ -339,15 +362,8 @@ export class Viz3D {
       uniforms: { zen: { value: new THREE.Color('#4f82c4') }, mid: { value: new THREE.Color('#9fc0e2') }, hor: { value: new THREE.Color('#e7edf0') }, gnd: { value: new THREE.Color('#7d8a68') }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunK: { value: withSun ? 1 : 0 } },
       vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }',
       fragmentShader: `uniform vec3 zen, mid, hor, gnd, sunDir; uniform float sunK; varying vec3 vD;
-        float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y); }
-        float fb(vec2 p){ float a = 0.0, w = 0.5; for (int i = 0; i < 5; i++) { a += w * vn(p); p = p * 2.03 + vec2(17.1, 9.3); w *= 0.5; } return a; }
-        void main(){ vec3 n = normalize(vD); float y = n.y; vec3 c = y > 0.0 ? mix(hor, mid, smoothstep(0.0, 0.22, y)) : mix(hor, gnd, smoothstep(0.0, 0.08, -y));
+        void main(){ float y = normalize(vD).y; vec3 c = y > 0.0 ? mix(hor, mid, smoothstep(0.0, 0.22, y)) : mix(hor, gnd, smoothstep(0.0, 0.08, -y));
           c = y > 0.22 ? mix(mid, zen, smoothstep(0.22, 0.85, y)) : c;
-          // mekani kumulusi: šum projiciran na „strop” neba, rjeđi prema zenitu i iščezavaju prema obzoru; strana prema suncu svjetlija
-          if (y > 0.0) { vec2 uv = n.xz / (y + 0.12) * 0.8; float d = fb(uv + vec2(3.7, 1.3)); float cov = smoothstep(0.53, 0.68, d) * smoothstep(0.02, 0.16, y) * (1.0 - 0.45 * smoothstep(0.5, 0.95, y));
-            float lit = 0.5 + 0.5 * max(dot(n, normalize(sunDir)), 0.0); vec3 cc = mix(vec3(0.78, 0.82, 0.88), vec3(1.0, 0.985, 0.96), clamp(smoothstep(0.5, 0.85, d) * 0.6 + lit * 0.4, 0.0, 1.0));
-            c = mix(c, cc, cov * 0.88); }
           float sd = max(dot(normalize(vD), normalize(sunDir)), 0.0);
           c += sunK * (vec3(1.0, 0.93, 0.8) * pow(sd, 900.0) * 18.0 + vec3(1.0, 0.9, 0.75) * pow(sd, 12.0) * 0.25);
           gl_FragColor = vec4(c, 1.0); }`,
@@ -358,20 +374,21 @@ export class Viz3D {
     this.sky = this.skyDome(3000, true); this.scene.add(this.sky);
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envScene = new THREE.Scene(); this.envSky = this.skyDome(50, true); this.envScene.add(this.envSky);
+    const eu = this.envSky.material.uniforms; eu.hor.value.set('#c9d9ea'); eu.mid.value.set('#8fb2dc'); eu.gnd.value.set('#66705a');
   }
   lights() {
-    this.hemi = new THREE.HemisphereLight('#dfeaff', '#5d5140', 0.5); this.scene.add(this.hemi);
-    const sun = this.sunLight = new THREE.DirectionalLight('#ffeed6', 2.7);
+    this.hemi = new THREE.HemisphereLight('#d6e6ff', '#6b5f4c', 0.55); this.scene.add(this.hemi);
+    const sun = this.sunLight = new THREE.DirectionalLight('#ffefd9', 3.0);
     sun.castShadow = true; sun.shadow.mapSize.set(this.Q.shadow, this.Q.shadow);
     const sc = sun.shadow.camera; sc.left = -20; sc.right = 20; sc.top = 20; sc.bottom = -20; sc.near = 1; sc.far = 120;
     sun.shadow.bias = -0.00025; sun.shadow.normalBias = 0.025; sun.shadow.radius = 2.5; sun.shadow.autoUpdate = false; sun.shadow.needsUpdate = true;
     this.scene.add(sun); this.scene.add(sun.target);
-    const fill = this.fill = new THREE.DirectionalLight('#cfe0ff', 0.45); this.scene.add(fill); this.scene.add(fill.target);
+    const fill = this.fill = new THREE.DirectionalLight('#c9dcff', 0.22); this.scene.add(fill); this.scene.add(fill.target);
   }
   // sunce dolazi s lijeve strane promatrača pod ~45°, da svako pročelje dobije lijepo, plastično svjetlo
   placeSun(camPos, target) {
     const v = new THREE.Vector3().subVectors(camPos, target).setY(0).normalize();
-    const az = Math.atan2(v.z, v.x) + 1.15, el = 0.58, d = this.sunD || 60;
+    const az = Math.atan2(v.z, v.x) + 0.36, el = 0.66, d = this.sunD || 60;
     const dir = new THREE.Vector3(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el));
     this.sunLight.position.copy(target).addScaledVector(dir, d); this.sunLight.target.position.copy(target);
     this.fill.position.copy(target).addScaledVector(new THREE.Vector3(-dir.x, 0.5, -dir.z), d); this.fill.target.position.copy(target);
@@ -387,7 +404,7 @@ export class Viz3D {
     c.setPixelRatio(this.pr); c.setSize(w, h);
     c.addPass(new RenderPass(this.scene, this.camera));
     this.aoFull = this.aoPass(w, h, false); this.aoHalf = this.aoPass(w, h, true); this.aoHalf.enabled = false;
-    c.addPass(this.aoFull); c.addPass(this.aoHalf); c.addPass(new OutputPass()); c.addPass(new ShaderPass(GradeShader));
+    c.addPass(this.aoFull); c.addPass(this.aoHalf); c.addPass(new OutputPass()); c.addPass(gradePass()); c.setSize(w, h);
   }
   resize() {
     const w = this.host.clientWidth, h = this.host.clientHeight;
@@ -402,7 +419,7 @@ export class Viz3D {
     const C = m.colors, T = this.tex, B = this.B;
     const P = (pair, rep, opt = {}) => { const map = pair.map.clone(), nrm = pair.nrm.clone(); [map, nrm].forEach((t) => { t.needsUpdate = true; t.repeat.set(rep, rep); }); return new THREE.MeshStandardMaterial({ map, normalMap: nrm, normalScale: new THREE.Vector2(opt.ns ?? 0.6, opt.ns ?? 0.6), roughness: opt.rough ?? 0.9, color: opt.color ?? '#ffffff', metalness: opt.metal ?? 0, side: opt.side ?? THREE.FrontSide }); };
     // materijali ovise o odabranoj izvedbi (fasada, konstrukcija, stolarija, pokrov)
-    const plaster = [T.render, 0.45, { rough: 0.94, ns: 1.0 }];
+    const plaster = [T.render, 0.6, { rough: 0.94, ns: 1.35 }];
     const FAC = { eticsEps: plaster, eticsVuna: plaster, ventilirana: [T.panels, 1 / 2.4, { rough: 0.55, ns: 0.6 }], kamen: [T.stone, 1 / 1.6, { rough: 0.86, ns: 1.3 }], klinker: [T.brick, 1, { rough: 0.88, ns: 1.0 }], drvo: [T.wood, 1 / 1.2, { rough: 0.72, ns: 0.8 }] }[B.fasada] || plaster;
     const blk = [T.block, 0.6, { rough: 0.95, ns: 0.9 }];
     const BLK = { puna: [T.brick, 1, { rough: 0.92, ns: 1.0 }], ab: [T.formwork, 1 / 2.5, { rough: 0.9, ns: 0.7, color: '#b9b6ae' }], kamen: [T.stone, 1 / 1.6, { rough: 0.86, ns: 1.3, color: '#e6dccb' }], betonblok: [T.block, 0.6, { rough: 0.95, ns: 0.9, color: '#a9a8a3' }] }[B.konstrukcija] || blk;
@@ -411,11 +428,11 @@ export class Viz3D {
     const cover = B.pokrov === 'sljunak' ? P(T.concrete, 1.6, { color: pk.boja, rough: 1, ns: 1.4 })
       : B.pokrov === 'zeleni' ? P(T.grass, 0.8, { color: pk.boja, rough: 1, ns: 1 })
       : B.pokrov === 'lim' ? new THREE.MeshStandardMaterial({ color: C.krov, map: T.seam.map, normalMap: T.seam.nrm, normalScale: new THREE.Vector2(0.9, 0.9), roughness: 0.42, metalness: 0.55, side: dbl, envMapIntensity: 1.0 })
-      : new THREE.MeshStandardMaterial({ color: C.krov, map: T.tiles.map, normalMap: T.tiles.nrm, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 0.72, side: dbl, envMapIntensity: 0.8 });
+      : new THREE.MeshStandardMaterial({ color: C.krov, map: T.tiles.map, normalMap: T.tiles.nrm, normalScale: new THREE.Vector2(1.5, 1.5), roughness: 0.7, side: dbl, envMapIntensity: 0.8 });
     const M = {
       fasada: P(FAC[0], FAC[1], { ...FAC[2], color: C.fasada }),
-      render: P(T.render, 0.45, { color: C.fasada, rough: 0.94, ns: 1.0 }),
-      cokl: P(T.plinth, 0.55, { color: C.cokl, rough: 0.8, ns: 0.8 }),
+      render: P(T.render, 0.6, { color: C.fasada, rough: 0.94, ns: 1.35 }),
+      cokl: P(T.plinth, 0.9, { color: C.cokl, rough: 0.82, ns: 0.9 }),
       block: P(BLK[0], BLK[1], BLK[2]),
       cover, ridge: new THREE.MeshStandardMaterial({ color: C.krov, roughness: B.pokrov === 'lim' ? 0.4 : 0.6, metalness: B.pokrov === 'lim' ? 0.55 : 0 }),
       xps: new THREE.MeshStandardMaterial({ color: '#e3cd72', roughness: 0.9 }),
@@ -424,7 +441,7 @@ export class Viz3D {
       soffit: new THREE.MeshStandardMaterial({ color: '#e7e1d6', roughness: 0.85, side: THREE.DoubleSide }),
       fascia: new THREE.MeshStandardMaterial({ color: C.limarija, roughness: 0.45, metalness: 0.35, side: THREE.DoubleSide }),
       frame: new THREE.MeshStandardMaterial({ color: C.stolarija, roughness: FR[0], metalness: FR[1] }),
-      glass: new THREE.MeshPhysicalMaterial({ color: B.staklo === '2' ? '#2b3a45' : '#25323c', roughness: 0.02, metalness: 0.05, transparent: true, opacity: 0.86, envMapIntensity: 1.6, clearcoat: 1, clearcoatRoughness: 0.01, specularIntensity: 1 }),
+      glass: new THREE.MeshPhysicalMaterial({ color: B.staklo === '2' ? '#2f4252' : '#2a3c4b', roughness: 0.015, metalness: 0.0, ior: 1.9, transparent: true, opacity: 0.84, envMapIntensity: 1.7, clearcoat: 1, clearcoatRoughness: 0.01, specularIntensity: 1 }),
       room: new THREE.MeshStandardMaterial({ color: '#3a342e', roughness: 1, side: THREE.BackSide, envMapIntensity: 0.2 }),
       curtain: new THREE.MeshStandardMaterial({ color: '#e9e1d2', roughness: 1, side: THREE.DoubleSide, envMapIntensity: 0.4 }),
       door: new THREE.MeshStandardMaterial({ color: C.stolarija, roughness: FR[0] + 0.04, metalness: Math.max(0.05, FR[1] * 0.6) }),
@@ -446,11 +463,11 @@ export class Viz3D {
     this.byColor = { fasada: [M.fasada, M.render], cokl: [M.cokl], stolarija: [M.frame, M.door], limarija: [M.metal, M.fascia], teren: [M.grass], krov: kosi ? [M.cover, M.ridge] : [] };
     M.leaf = [0, 1, 2].map((k) => P(T.leaf, 1.5, { color: ['#7aa35a', '#6a9550', '#8aae66'][k], rough: 0.9, ns: 0.45 }));
     // makro varijacija boje travnjaka po svijetu (mrlje), da teren ne izgleda kao tapeta
-    M.grass.onBeforeCompile = (sh) => {
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWp = (modelMatrix * vec4(transformed,1.0)).xyz;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;\nfloat hh(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\nfloat vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hh(i),hh(i+vec2(1,0)),f.x),mix(hh(i+vec2(0,1)),hh(i+vec2(1,1)),f.x),f.y);}')
-        .replace('#include <map_fragment>', '#include <map_fragment>\nfloat mv = vn(vWp.xz*0.08)*0.6+vn(vWp.xz*0.3)*0.4;\ndiffuseColor.rgb *= mix(0.9, 1.06, mv);');
-    };
+    worldTint(M.grass, 'grass', 'float mv = vn(vWp.xz*0.08)*0.6+vn(vWp.xz*0.3)*0.4;\ndiffuseColor.rgb *= mix(0.9, 1.06, mv);');
+    // objekt (v0.40): žbuka ima blage oblake nijanse i trag prskanja kiše pri dnu zida; crijep nijanse po plohi (pečena glina nije jednobojna)
+    const patina = 'float pv = vn(vec2(vWp.x + vWp.z, vWp.y) * 0.55) * 0.6 + vn(vec2(vWp.x - vWp.z, vWp.y) * 1.9) * 0.4;\ndiffuseColor.rgb *= mix(0.955, 1.02, pv) * mix(0.93, 1.0, smoothstep(0.3, 1.5, vWp.y + pv * 0.5));';
+    worldTint(M.fasada, 'fasada', patina); worldTint(M.render, 'fasada', patina);
+    if (kosi && !['lim', 'sljunak', 'zeleni'].includes(B.pokrov)) worldTint(M.cover, 'crijep', 'float tv = vn(vWp.xz * 0.45 + vWp.y) * 0.55 + vn(vWp.xz * 2.3) * 0.45;\ndiffuseColor.rgb *= mix(0.86, 1.08, tv) * vec3(1.0, mix(0.96, 1.02, tv), mix(0.93, 1.03, tv));');
     return M;
   }
   add(mesh, part, minStage = 0, maxStage = 9) { mesh.traverse((o) => { o.castShadow = !o.userData.noShadow; o.receiveShadow = true; }); mesh.userData = { part, minStage, maxStage }; (this.cur || this.root).add(mesh); this.parts.push(mesh); return mesh; }
@@ -698,7 +715,7 @@ export class Viz3D {
       this.struct.add(place(sg));
     }
     // podnožje (cokl) izvan zida, prekinuto kod vrata
-    if (m.base > 0) freeSegs(0, m.base).forEach(([s0, s1]) => { const g = new THREE.Mesh(new THREE.BoxGeometry(s1 - s0 + 0.06, m.base, 0.05), M.cokl); g.position.set((s0 + s1) / 2, m.base / 2, -0.025); this.add(place(g), 'fasada', 4, 9); });
+    if (m.base > 0) freeSegs(0, m.base).forEach(([s0, s1]) => { const g = new THREE.Mesh(boxM(s1 - s0 + 0.06, m.base, 0.05), M.cokl); g.position.set((s0 + s1) / 2, m.base / 2, -0.025); this.add(place(g), 'fasada', 4, 9); });
     // ravni krov: limena poklopnica atike
     if (G.kind === 'flat') { const g = new THREE.Mesh(new THREE.BoxGeometry(e.L + 0.12, 0.05, T + 0.1), M.metal); g.position.set(e.L / 2, top(0) + 0.025, T / 2); this.add(place(g), 'limarija', 4, 9); }
     // stolarija s krilima, staklom, unutrašnjošću prostorije i zavjesama
@@ -933,7 +950,7 @@ export class Viz3D {
     const c2 = new EffectComposer(r, rt); c2.setPixelRatio(1); c2.setSize(w, h);
     const ss = new SSAARenderPass(this.scene, cam); ss.sampleLevel = 3; ss.unbiased = true; c2.addPass(ss);
     const ao = new GTAOPass(this.scene, cam, w, h); ao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: 24, distanceFallOff: 1.0 }); ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 8, rings: 2, samples: 16 }); ao.blendIntensity = 0.9; c2.addPass(ao);
-    c2.addPass(new OutputPass()); c2.addPass(new ShaderPass(GradeShader));
+    c2.addPass(new OutputPass()); c2.addPass(gradePass()); c2.setSize(w, h);
     c2.render();
     const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(r.domElement, 0, 0, w, h);
     c2.dispose?.(); rt.dispose(); ao.dispose?.(); ss.dispose?.();

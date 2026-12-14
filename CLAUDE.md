@@ -214,5 +214,10 @@
   ao (uzorci GTAO), msaa}. `gpuTier()` bira po grafičkoj kartici (softversko crtanje → brza, integrirana/mobilna → srednja,
   zasebna → visoka); izbor korisnika u Prikaz → Kvaliteta 3D (`V.setQuality`, `gp.q3d`, 'auto' zadano). U 'auto' `pace()` nakon
   najniže rezolucije brze slike spušta razinu (`applyQuality`) da se model ne trza. Završna obrada `GradeShader` (kontrast, zasićenje,
-  vinjeta) ide iza `OutputPass` u svim composerima, i u slikama visoke rezolucije. Nebo ima meke oblake (šum u shaderu; isti
-  shader daje i odsjaje u staklu preko PMREM-a).
+  vinjeta) ide iza `OutputPass` u svim composerima, i u slikama visoke rezolucije.
+- Izgled objekta (v0.40): vlasnik želi da bolje izgleda OBJEKT, ne okoliš: nebo je čisti gradijent BEZ oblaka (ne vraćati ih), drveće
+  i teren se ne diraju. `worldTint(mat, key, glsl)` mijenja boju po položaju u svijetu (patina žbuke i trag prskanja pri dnu zida,
+  nijanse crijepa, mrlje travnjaka); `key` mora biti različit za različit glsl (`customProgramCacheKey`). Podnožje je mozaična
+  žbuka s UV-om u metrima (`boxM`). Staklo ima jači odsjaj (ior 1,9), a okolina za odsjaje (`envSky`) dublje plavo nebo od vidljivog.
+  Sunce je 0,36 rad ulijevo od kamere (jedno pročelje puno svjetlo, drugo koso, sjena strehe na zabatu); dopunsko svjetlo je slabo
+  da sjena ostane tamnija i hladnija. `GradeShader` blago izoštrava (uniform `px` prati veličinu preko `gradePass().setSize`).

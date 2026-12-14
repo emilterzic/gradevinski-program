@@ -3,7 +3,7 @@
 Bazni građevinski program za EU: nacrt (PDF/BIM) → izmjera (AI prijedlog + ručno) → troškovnik → ugovor.
 Korisnici: **projektant** (opisi i količine, projektantski troškovnik) i **izvođač** (cijene, ponuda, ugovor).
 
-## Stanje: v0.39 (prosinac 2026.)
+## Stanje: v0.40 (prosinac 2026.)
 
 Web aplikacija u mapi `web/` (čisti HTML + JavaScript, bez build koraka):
 
@@ -59,7 +59,9 @@ Web aplikacija u mapi `web/` (čisti HTML + JavaScript, bez build koraka):
   izdvajanje etaže, presjek (uzdužni, poprečni, vodoravni) s klizačem, prozirni prikaz, svojstva kliknutog elementa
   (prozor, vrata, zid, balkon: mjere, etaža, pročelje, izvedba) uz stavke troškovnika. AI sažetak ima red „kontrola”
   (pročelja n/4, otvori pročitani i bez zida, balkoni viđeni na pročeljima a nisu u modelu).
-- **Grafika 3D** (v0.39): oblaci na nebu i odsjaji u staklu, završna obrada slike (kontrast, boje, vinjeta); kvaliteta se sama
+- **Izgled objekta** (v0.40): čisto nebo bez oblaka; bolji sam objekt – plastičnije svjetlo i sjene na pročeljima, vidljivo zrno i
+  patina žbuke, nijanse crijepa, staklo s odsjajem neba, podnožje od mozaične žbuke, oštrija slika.
+- **Grafika 3D** (v0.39): završna obrada slike (kontrast, boje, vinjeta); kvaliteta se sama
   prilagođava računalu (visoka, srednja, brza) i sama se spusti ako se model trza; ručni izbor u Prikaz → Kvaliteta 3D.
 - **Konstrukcija objekata** (v0.38): nova vrsta programa za izvođače nosive konstrukcije (faza nakon iskopa). Nosivi zid od blok
   opeke, pune opeke, betonskih blokova, kamena (primorske i kamene kuće), AB zidova, AB skeleta ili čelične konstrukcije s vijčanim
